@@ -105,13 +105,21 @@ async fn run_worker(
 
         match timeout_at(deadline, request).await {
             Ok(Ok(response)) => {
+                bytes_uploaded =
+                    bytes_uploaded.saturating_add(request_counter.load(Ordering::Relaxed));
                 response
                     .error_for_status()
                     .context("upload request returned an error status")?;
+            }
+            Ok(Err(error)) => {
                 bytes_uploaded =
                     bytes_uploaded.saturating_add(request_counter.load(Ordering::Relaxed));
+                if bytes_uploaded > 0 {
+                    break;
+                }
+
+                return Err(error).context("upload request failed");
             }
-            Ok(Err(error)) => return Err(error).context("upload request failed"),
             Err(_) => {
                 bytes_uploaded =
                     bytes_uploaded.saturating_add(request_counter.load(Ordering::Relaxed));

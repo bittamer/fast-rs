@@ -276,11 +276,13 @@ Sets the interval between loaded latency samples. Default: `500`.
 
 ### `--history`
 
-Reserved for saving successful test results to persistent history. This option is visible but not implemented yet.
+Saves the successful test result to persistent history after the run completes. History is stored as JSON Lines, with one result record per line.
 
 ### `--history-path <PATH>`
 
-Reserved for overriding the persistent history file path.
+Overrides the persistent history file path. This option can be used when saving a run and with `history` subcommands.
+
+By default, history is stored in the platform data directory selected by the operating system. Use `fast-rs history path` to print the resolved path for the current machine.
 
 ### `--api-url <URL>`
 
@@ -291,6 +293,59 @@ This is mostly an escape hatch for development or for adapting to Fast.com endpo
 ### `--user-agent <STRING>`
 
 Overrides the HTTP User-Agent. The value cannot be empty.
+
+## History
+
+Save a successful test result:
+
+```bash
+fast-rs --history
+```
+
+Save to a specific history file:
+
+```bash
+fast-rs --history --history-path ./fast-rs-history.jsonl
+```
+
+List saved results:
+
+```bash
+fast-rs history list
+```
+
+Example list output:
+
+```text
+2026-05-05T10:15:30+00:00  down=418.7 Mbps  up=42.1 Mbps  latency=23.4 ms  server=nrt20s12.netflix.com
+```
+
+Print the latest saved result:
+
+```bash
+fast-rs history latest
+```
+
+Emit history as JSON:
+
+```bash
+fast-rs history list --json
+fast-rs history latest --json
+```
+
+Print the active history path:
+
+```bash
+fast-rs history path
+```
+
+Clear saved history:
+
+```bash
+fast-rs history clear --yes
+```
+
+`history clear` requires `--yes` so an accidental command does not erase saved records.
 
 ## Examples
 
@@ -354,6 +409,20 @@ Show diagnostics without corrupting JSON output:
 fast-rs --json --verbose > result.json
 ```
 
+Save a run and inspect it later:
+
+```bash
+fast-rs --history
+fast-rs history latest
+```
+
+Use an isolated history file for a script:
+
+```bash
+fast-rs --history --history-path ./nightly-history.jsonl
+fast-rs history list --json --history-path ./nightly-history.jsonl
+```
+
 ## Exit Behavior
 
 The command exits with status `0` when the full test succeeds.
@@ -397,8 +466,16 @@ Short live smoke test:
 cargo run -- --duration 1 --connections 2 --latency-samples 3
 ```
 
+Short live smoke test that writes to an isolated history file:
+
+```bash
+tmp="$(mktemp -d)"
+cargo run -- --duration 1 --connections 2 --latency-samples 3 --history --history-path "$tmp/history.jsonl"
+cargo run -- history latest --json --history-path "$tmp/history.jsonl"
+```
+
 ## Limitations
 
 Fast.com uses private endpoints, not a stable public API. If that endpoint changes, target discovery or upload behavior may fail until the Fast.com-specific modules are updated.
 
-The current app does not implement persistent history, ICMP ping, adaptive stopping, or a separate bufferbloat score beyond loaded latency reporting.
+The current app does not implement ICMP ping, adaptive stopping, or a separate bufferbloat score beyond loaded latency reporting.

@@ -2,6 +2,7 @@ mod cli;
 mod config;
 pub mod download;
 pub mod fast_api;
+pub mod history;
 pub mod latency;
 pub mod output;
 pub mod result;
@@ -9,11 +10,11 @@ pub mod upload;
 
 use std::time::Duration;
 
-use anyhow::{Context, bail};
+use anyhow::Context;
 use chrono::Utc;
 use clap::Parser;
 
-use crate::cli::Args;
+use crate::cli::{Args, Command, HistoryCommand};
 use crate::config::Config;
 use crate::output::OutputFormat;
 use crate::result::{LatencySummary, RESULT_SCHEMA_VERSION, TestResult, ThroughputResult};
@@ -24,12 +25,8 @@ async fn main() -> anyhow::Result<()> {
     let config = Config::try_from(args)?;
     let request_timeout = Duration::from_secs(config.timeout);
 
-    if config.command.is_some() {
-        bail!("history subcommands are not implemented yet");
-    }
-
-    if config.history {
-        bail!("persistent history is not implemented yet");
+    if let Some(command) = config.command.clone() {
+        return run_command(&config, command);
     }
 
     if config.verbose {
@@ -214,9 +211,100 @@ async fn main() -> anyhow::Result<()> {
     };
 
     let rendered = output::render(&result, output_format(&config))?;
+
+    if config.history {
+        let history_path = history_path(&config)?;
+        history::append_result(&history_path, &result)?;
+        if config.verbose {
+            eprintln!("Saved result to {}", history_path.display());
+        }
+    }
+
     print!("{rendered}");
 
     Ok(())
+}
+
+fn run_command(config: &Config, command: Command) -> anyhow::Result<()> {
+    match command {
+        Command::History { command } => run_history_command(config, command),
+    }
+}
+
+fn run_history_command(config: &Config, command: HistoryCommand) -> anyhow::Result<()> {
+    let path = history_path(config)?;
+
+    match command {
+        HistoryCommand::List { json } => {
+            let results = history::read_results(&path)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&results)?);
+            } else if results.is_empty() {
+                println!("No history");
+            } else {
+                for result in results {
+                    println!("{}", history_line(&result));
+                }
+            }
+        }
+        HistoryCommand::Latest { json } => {
+            let Some(result) = history::latest_result(&path)? else {
+                println!("No history");
+                return Ok(());
+            };
+
+            if json {
+                print!("{}", output::render_json(&result)?);
+            } else {
+                print!("{}", output::render_text(&result));
+            }
+        }
+        HistoryCommand::Clear { yes } => {
+            history::require_clear_confirmation(yes)?;
+            history::clear_history(&path)?;
+            println!("Cleared history: {}", path.display());
+        }
+        HistoryCommand::Path => {
+            println!("{}", path.display());
+        }
+    }
+
+    Ok(())
+}
+
+fn history_path(config: &Config) -> anyhow::Result<std::path::PathBuf> {
+    match &config.history_path {
+        Some(path) => Ok(path.clone()),
+        None => history::default_history_path(),
+    }
+}
+
+fn history_line(result: &TestResult) -> String {
+    let download = result
+        .download
+        .as_ref()
+        .map(|value| format!("{:.1} Mbps", value.mbps))
+        .unwrap_or_else(|| "-".to_owned());
+    let upload = result
+        .upload
+        .as_ref()
+        .map(|value| format!("{:.1} Mbps", value.mbps))
+        .unwrap_or_else(|| "-".to_owned());
+    let latency = result
+        .unloaded_latency
+        .as_ref()
+        .map(|value| format!("{:.1} ms", value.latency_ms))
+        .unwrap_or_else(|| "-".to_owned());
+    let server = result.server_host.as_deref().unwrap_or("unknown");
+
+    format!(
+        "{}  down={}  up={}  latency={}  server={}",
+        result.timestamp.to_rfc3339(),
+        download,
+        upload,
+        latency,
+        server
+    )
 }
 
 fn latency_summary(result: latency::LatencyResult) -> LatencySummary {
