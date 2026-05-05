@@ -5,6 +5,7 @@ pub mod fast_api;
 pub mod latency;
 pub mod output;
 pub mod result;
+pub mod upload;
 
 use std::time::Duration;
 
@@ -25,10 +26,6 @@ async fn main() -> anyhow::Result<()> {
 
     if config.command.is_some() {
         bail!("history subcommands are not implemented yet");
-    }
-
-    if config.upload {
-        bail!("upload speed is not implemented yet");
     }
 
     if config.loaded_latency {
@@ -111,30 +108,64 @@ async fn main() -> anyhow::Result<()> {
                 latency_result.failed_samples
             );
         }
+        if !config.no_download {
+            eprintln!(
+                "Measuring download speed for {} second(s) across {} connection(s)",
+                config.duration, config.connections
+            );
+        }
+    }
+    let download_result = if config.no_download {
+        None
+    } else {
+        Some(
+            download::measure_download(
+                &client,
+                &targets,
+                config.connections,
+                Duration::from_secs(config.duration),
+            )
+            .await
+            .context("download test failed")?,
+        )
+    };
+
+    if config.verbose && config.upload {
         eprintln!(
-            "Measuring download speed for {} second(s) across {} connection(s)",
+            "Measuring upload speed for {} second(s) across {} connection(s)",
             config.duration, config.connections
         );
     }
-    let download_result = download::measure_download(
-        &client,
-        &targets,
-        config.connections,
-        Duration::from_secs(config.duration),
-    )
-    .await
-    .context("download test failed")?;
+    let upload_result = if config.upload {
+        Some(
+            upload::measure_upload(
+                &client,
+                &targets,
+                config.connections,
+                Duration::from_secs(config.duration),
+            )
+            .await
+            .context("upload test failed")?,
+        )
+    } else {
+        None
+    };
 
     let result = TestResult {
         schema_version: RESULT_SCHEMA_VERSION,
         timestamp: Utc::now(),
-        download: Some(ThroughputResult {
-            mbps: download_result.mbps,
-            bytes: download_result.bytes_downloaded,
-            duration_seconds: download_result.duration_seconds,
+        download: download_result.map(|result| ThroughputResult {
+            mbps: result.mbps,
+            bytes: result.bytes_downloaded,
+            duration_seconds: result.duration_seconds,
             connections: config.connections,
         }),
-        upload: None,
+        upload: upload_result.map(|result| ThroughputResult {
+            mbps: result.mbps,
+            bytes: result.bytes_uploaded,
+            duration_seconds: result.duration_seconds,
+            connections: config.connections,
+        }),
         unloaded_latency: Some(LatencySummary {
             latency_ms: latency_result.latency_ms,
             jitter_ms: latency_result.jitter_ms,
