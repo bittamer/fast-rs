@@ -1,35 +1,18 @@
 # fast-rs
 
-`fast-rs` is a personal-use Rust CLI for measuring internet connection quality using Fast.com/Netflix-style speed test infrastructure.
+`fast-rs` is a Rust CLI for measuring internet connection quality using Fast.com/Netflix-style speed test infrastructure.
 
-`fast-rs` reports:
-
-- Download throughput
-- Upload throughput
-- Unloaded HTTP latency
-- Loaded HTTP latency
-- HTTP jitter
-
-It is built as a single Rust binary, supports text, JSON, and simple numeric output, and keeps Fast.com-specific endpoint behavior isolated so the project is easier to update if that private API changes.
+It reports download throughput, optional upload throughput, unloaded latency, optional loaded latency, jitter, server details, and can save successful runs to persistent local history. Output is available as human-readable text, JSON, or a simple numeric value for scripts.
 
 ## Quick Start
 
-Build and run:
+Run from this checkout:
 
 ```bash
 cargo run --
 ```
 
-Example output:
-
-```text
-Download: 418.7 Mbps
-Latency:  23.4 ms
-Jitter:   3.8 ms
-Server:   nrt20s12.netflix.com
-```
-
-Install locally from this checkout:
+Install locally:
 
 ```bash
 cargo install --path .
@@ -40,6 +23,25 @@ Run a shorter smoke test:
 
 ```bash
 fast-rs --duration 1 --connections 2 --latency-samples 3
+```
+
+Run download and upload:
+
+```bash
+fast-rs --upload
+```
+
+Measure loaded latency while transfers are active:
+
+```bash
+fast-rs --upload --loaded-latency
+```
+
+Save a successful run to history:
+
+```bash
+fast-rs --history
+fast-rs history latest
 ```
 
 Emit JSON:
@@ -54,11 +56,17 @@ Print only the download speed:
 fast-rs --simple
 ```
 
-Run download and upload:
+## Features
 
-```bash
-fast-rs --upload
-```
+- Versioned v2 result schema with timestamped, direction-aware metrics
+- Download throughput using concurrent Fast.com/Netflix transfer targets
+- Upload throughput using streamed HTTP `POST` bodies
+- Unloaded HTTP latency and jitter before transfer load starts
+- Loaded latency during download and/or upload load
+- Optional download-only, upload-only, and combined test modes
+- Persistent JSONL history with list, latest, clear, and path commands
+- Text, JSON, and simple output modes
+- Configurable duration, connection count, latency sampling, timeouts, API URL, and User-Agent
 
 ## Usage
 
@@ -82,7 +90,7 @@ Options:
       --upload                        Also run upload speed test
       --no-download                   Skip download speed test
       --loaded-latency                Measure latency while transfer load is active
-      --loaded-latency-interval <MS>  Interval between loaded latency samples in milliseconds
+      --loaded-latency-interval <MS>  Interval between loaded latency samples in milliseconds [default: 500]
       --history                       Save successful test result to history
       --history-path <PATH>           Override history file path
       --api-url <URL>                 Override Fast.com speedtest API URL
@@ -91,18 +99,39 @@ Options:
   -V, --version                       Print version
 ```
 
+History commands:
+
+```text
+Usage: fast-rs history [OPTIONS] <COMMAND>
+
+Commands:
+  list    List saved test results
+  latest  Print the latest saved test result
+  clear   Clear saved test history
+  path    Print the resolved history path
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --history-path <PATH>  Override history file path
+  -h, --help                 Print help
+```
+
 ## What The Command Does
 
-The command performs these steps:
+For a test run, `fast-rs`:
 
 1. Parses and validates CLI options.
 2. Builds a configured HTTP client.
 3. Fetches Fast.com/Netflix speed test targets.
 4. Uses the first target for unloaded latency sampling.
-5. Runs concurrent download and/or upload workers for the requested duration.
-6. Optionally samples latency while download and/or upload load is active.
-7. Aggregates metrics into one result.
-8. Prints text, JSON, or simple output.
+5. Runs download workers unless `--no-download` is set.
+6. Runs upload workers when `--upload` is set.
+7. Samples loaded latency during download and/or upload when `--loaded-latency` is set.
+8. Aggregates metrics into a v2 result record.
+9. Saves the result when `--history` is set.
+10. Prints text, JSON, or simple output.
+
+History subcommands read or mutate the history file directly and do not perform network tests.
 
 ## Metrics
 
@@ -112,13 +141,15 @@ Download speed is calculated from all bytes received by all download workers dur
 download_mbps = bytes_downloaded * 8 / duration_seconds / 1_000_000
 ```
 
-Upload speed is calculated from bytes yielded by streamed HTTP POST bodies during the measured interval:
+Upload speed is calculated from bytes yielded by streamed HTTP `POST` request bodies during the measured interval:
 
 ```text
 upload_mbps = bytes_uploaded * 8 / duration_seconds / 1_000_000
 ```
 
-Latency is measured with repeated lightweight HTTP requests before the download test starts. `fast-rs` tries `HEAD` first and falls back to a ranged `GET` request when needed. The reported latency is the median successful sample in milliseconds.
+Unloaded latency is measured before transfer load starts. `fast-rs` tries `HEAD` first and falls back to a ranged `GET` request when needed. The reported latency is the median successful sample in milliseconds.
+
+Loaded latency is measured while transfer workers are active. If download and upload are both enabled, loaded download latency and loaded upload latency are measured and reported separately.
 
 Jitter is the average absolute difference between consecutive successful latency samples:
 
@@ -126,16 +157,14 @@ Jitter is the average absolute difference between consecutive successful latency
 jitter = average(abs(sample[n] - sample[n - 1]))
 ```
 
-Failed latency samples are ignored when at least one sample succeeds. If all latency samples fail, the command exits with an error.
-
-Loaded latency is measured while transfer workers are active. Download and upload loaded latency are reported separately when both directions are tested.
+Failed latency samples are ignored when at least one sample succeeds. If all required latency samples fail, the command exits with an error.
 
 ## Output Modes
 
 Default text output:
 
 ```bash
-fast-rs
+fast-rs --upload --loaded-latency
 ```
 
 ```text
@@ -153,7 +182,7 @@ Server:   nrt20s12.netflix.com
 JSON output:
 
 ```bash
-fast-rs --json
+fast-rs --upload --loaded-latency --json
 ```
 
 ```json
@@ -208,13 +237,44 @@ fast-rs --simple
 418.7
 ```
 
-`--json` and `--simple` cannot be used together. `--simple` is currently download-only and cannot be combined with `--upload`. Verbose diagnostics are written to stderr, so JSON and simple stdout remain parseable.
+`--json` and `--simple` cannot be used together. `--simple` is currently download-only and cannot be combined with `--upload`, because simple mode does not yet have a field selector. Verbose diagnostics are written to stderr, so JSON and simple stdout remain parseable.
+
+## Result Schema
+
+`schema_version` is currently `2`.
+
+Top-level fields:
+
+- `schema_version`: result schema version.
+- `timestamp`: UTC timestamp serialized as RFC 3339.
+- `download`: download throughput object, or `null` for upload-only runs.
+- `upload`: upload throughput object, or `null` when upload was not requested.
+- `unloaded_latency`: latency summary collected before transfer load.
+- `loaded_download_latency`: latency summary collected during download load, or `null`.
+- `loaded_upload_latency`: latency summary collected during upload load, or `null`.
+- `server_count`: number of Fast.com/Netflix targets discovered.
+- `server_host`: primary server hostname, or `null` if unavailable.
+
+Throughput fields:
+
+- `mbps`: megabits per second.
+- `bytes`: transferred bytes counted by the test.
+- `duration_seconds`: measured duration in seconds.
+- `connections`: configured worker count.
+
+Latency summary fields:
+
+- `latency_ms`: median successful latency sample.
+- `jitter_ms`: jitter across successful samples.
+- `samples`: successful sample values in milliseconds.
+- `attempted_samples`: number of attempted samples.
+- `failed_samples`: number of failed samples.
 
 ## Options
 
 ### `--duration <SECONDS>`
 
-Sets how long each throughput test runs. Default: `10`.
+Sets how long each throughput direction runs. Default: `10`.
 
 The value must be greater than zero and no more than `300`.
 
@@ -226,7 +286,7 @@ Workers are assigned discovered targets round-robin, so the connection count may
 
 ### `--latency-samples <N>`
 
-Sets how many unloaded HTTP latency samples to collect before the download test. Default: `10`.
+Sets how many unloaded HTTP latency samples to collect before transfer tests. Default: `10`.
 
 The value must be greater than zero and no more than `1000`.
 
@@ -238,17 +298,17 @@ The value must be greater than zero and no more than `120`.
 
 ### `--json`
 
-Prints only the test result as JSON.
+Prints only the test result as pretty JSON.
 
 ### `--simple`
 
 Prints only the download Mbps value and a trailing newline. This is intended for scripts.
 
-This currently cannot be combined with `--upload`, because simple mode does not yet have a field selector.
+This cannot currently be combined with `--upload`, because simple mode does not yet have a field selector.
 
 ### `--quiet`
 
-Suppresses progress and nonessential text. The current MVP does not print progress, so this mainly reserves the behavior for later progress output.
+Suppresses progress and nonessential text. The current CLI does not render live progress yet, so this mainly reserves the behavior for later progress output.
 
 ### `--verbose`
 
@@ -256,11 +316,11 @@ Prints diagnostic information to stderr, including configuration, discovery, and
 
 ### `--no-progress`
 
-Disables live TTY progress updates. The current MVP does not include progress rendering yet, so this is currently a forward-compatible flag.
+Disables live TTY progress updates. The current CLI does not render live progress yet, so this is currently a forward-compatible flag.
 
 ### `--upload`
 
-Also runs an upload speed test after the download test. Upload uses streamed HTTP `POST` requests to discovered Fast.com/Netflix speedtest targets.
+Runs an upload speed test after the download test. Upload reuses discovered Fast.com/Netflix speedtest targets and sends streamed HTTP `POST` requests with `application/octet-stream` bodies.
 
 ### `--no-download`
 
@@ -274,9 +334,13 @@ Measures latency while transfer load is active. If download and upload are both 
 
 Sets the interval between loaded latency samples. Default: `500`.
 
+The value must be at least `100` and no more than `10000`.
+
 ### `--history`
 
-Saves the successful test result to persistent history after the run completes. History is stored as JSON Lines, with one result record per line.
+Saves the successful test result to persistent history after the run completes. History is stored as JSON Lines, with one v2 result record per line.
+
+`--history` is for test runs only and cannot be combined with `history` subcommands.
 
 ### `--history-path <PATH>`
 
@@ -296,6 +360,8 @@ Overrides the HTTP User-Agent. The value cannot be empty.
 
 ## History
 
+History is append-only JSONL storage by default. Missing history files are treated as empty history.
+
 Save a successful test result:
 
 ```bash
@@ -306,6 +372,12 @@ Save to a specific history file:
 
 ```bash
 fast-rs --history --history-path ./fast-rs-history.jsonl
+```
+
+Print the active history path:
+
+```bash
+fast-rs history path
 ```
 
 List saved results:
@@ -320,23 +392,22 @@ Example list output:
 2026-05-05T10:15:30+00:00  down=418.7 Mbps  up=42.1 Mbps  latency=23.4 ms  server=nrt20s12.netflix.com
 ```
 
+List saved results as JSON:
+
+```bash
+fast-rs history list --json
+```
+
 Print the latest saved result:
 
 ```bash
 fast-rs history latest
 ```
 
-Emit history as JSON:
+Print the latest saved result as JSON:
 
 ```bash
-fast-rs history list --json
 fast-rs history latest --json
-```
-
-Print the active history path:
-
-```bash
-fast-rs history path
 ```
 
 Clear saved history:
@@ -345,11 +416,18 @@ Clear saved history:
 fast-rs history clear --yes
 ```
 
-`history clear` requires `--yes` so an accidental command does not erase saved records.
+`history clear` requires `--yes` so an accidental command does not erase saved records. Clearing truncates or creates the configured history file.
+
+Use an isolated history file for a script:
+
+```bash
+fast-rs --history --history-path ./nightly-history.jsonl
+fast-rs history list --json --history-path ./nightly-history.jsonl
+```
 
 ## Examples
 
-Run the default 10-second test:
+Run the default 10-second download test:
 
 ```bash
 fast-rs
@@ -361,19 +439,13 @@ Run a 30-second test with 16 connections:
 fast-rs --duration 30 --connections 16
 ```
 
-Collect more latency samples:
+Collect more unloaded latency samples:
 
 ```bash
 fast-rs --latency-samples 25
 ```
 
-Use JSON in a script:
-
-```bash
-fast-rs --json | jq '.download.mbps'
-```
-
-Run upload too:
+Run download and upload:
 
 ```bash
 fast-rs --upload
@@ -397,6 +469,30 @@ Measure loaded latency during download and upload:
 fast-rs --upload --loaded-latency
 ```
 
+Sample loaded latency more often:
+
+```bash
+fast-rs --loaded-latency --loaded-latency-interval 250
+```
+
+Use JSON in a script:
+
+```bash
+fast-rs --json | jq '.download.mbps'
+```
+
+Read upload speed from JSON:
+
+```bash
+fast-rs --upload --json | jq '.upload.mbps'
+```
+
+Read loaded latency from JSON:
+
+```bash
+fast-rs --upload --loaded-latency --json | jq '.loaded_upload_latency.latency_ms'
+```
+
 Use simple mode in a shell variable:
 
 ```bash
@@ -416,27 +512,22 @@ fast-rs --history
 fast-rs history latest
 ```
 
-Use an isolated history file for a script:
-
-```bash
-fast-rs --history --history-path ./nightly-history.jsonl
-fast-rs history list --json --history-path ./nightly-history.jsonl
-```
-
 ## Exit Behavior
 
-The command exits with status `0` when the full test succeeds.
+The command exits with status `0` when the requested test or history command succeeds.
 
 It exits nonzero when it cannot complete a required phase, including:
 
 - Invalid CLI configuration
 - Fast.com target discovery failure
 - No targets returned
-- All latency samples failing
+- All unloaded latency samples failing
 - All requested loaded latency samples failing
 - Download workers receiving no bytes
 - Upload workers uploading no bytes
 - HTTP timeout or network failure that prevents a required result
+- Malformed history records
+- `history clear` without `--yes`
 
 ## Development
 
@@ -446,6 +537,12 @@ Run the verification checks:
 cargo fmt --check
 cargo clippy --all-targets --all-features
 cargo test
+```
+
+Run focused history tests:
+
+```bash
+cargo test history::tests
 ```
 
 Run the ignored live Fast.com discovery test:
@@ -466,16 +563,23 @@ Short live smoke test:
 cargo run -- --duration 1 --connections 2 --latency-samples 3
 ```
 
+Short live upload and loaded-latency smoke test:
+
+```bash
+cargo run -- --duration 1 --connections 2 --latency-samples 3 --upload --loaded-latency
+```
+
 Short live smoke test that writes to an isolated history file:
 
 ```bash
 tmp="$(mktemp -d)"
 cargo run -- --duration 1 --connections 2 --latency-samples 3 --history --history-path "$tmp/history.jsonl"
 cargo run -- history latest --json --history-path "$tmp/history.jsonl"
+cargo run -- history clear --yes --history-path "$tmp/history.jsonl"
 ```
 
 ## Limitations
 
-Fast.com uses private endpoints, not a stable public API. If that endpoint changes, target discovery or upload behavior may fail until the Fast.com-specific modules are updated.
+Fast.com uses private endpoints, not a stable public API. If that endpoint changes, target discovery, upload behavior, or latency probing may fail until the Fast.com-specific modules are updated.
 
-The current app does not implement ICMP ping, adaptive stopping, or a separate bufferbloat score beyond loaded latency reporting.
+The current app does not implement ICMP ping, adaptive stopping, progress rendering, field-selectable simple output, or a separate bufferbloat score beyond loaded latency reporting.
