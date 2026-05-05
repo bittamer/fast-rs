@@ -8,13 +8,14 @@ pub mod result;
 
 use std::time::Duration;
 
-use anyhow::Context;
+use anyhow::{Context, bail};
+use chrono::Utc;
 use clap::Parser;
 
 use crate::cli::Args;
 use crate::config::Config;
 use crate::output::OutputFormat;
-use crate::result::TestResult;
+use crate::result::{LatencySummary, RESULT_SCHEMA_VERSION, TestResult, ThroughputResult};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -22,17 +23,43 @@ async fn main() -> anyhow::Result<()> {
     let config = Config::try_from(args)?;
     let request_timeout = Duration::from_secs(config.timeout);
 
+    if config.command.is_some() {
+        bail!("history subcommands are not implemented yet");
+    }
+
+    if config.upload {
+        bail!("upload speed is not implemented yet");
+    }
+
+    if config.loaded_latency {
+        bail!("loaded latency is not implemented yet");
+    }
+
+    if config.history {
+        bail!("persistent history is not implemented yet");
+    }
+
     if config.verbose {
         eprintln!(
-            "Config: duration={}s, connections={}, latency_samples={}, timeout={}s, json={}, simple={}, quiet={}, no_progress={}, api_url={}, user_agent={}",
+            "Config: duration={}s, connections={}, latency_samples={}, timeout={}s, loaded_latency_interval={}ms, json={}, simple={}, quiet={}, no_progress={}, upload={}, no_download={}, loaded_latency={}, history={}, history_path={}, api_url={}, user_agent={}",
             config.duration,
             config.connections,
             config.latency_samples,
             config.timeout,
+            config.loaded_latency_interval,
             config.json,
             config.simple,
             config.quiet,
             config.no_progress,
+            config.upload,
+            config.no_download,
+            config.loaded_latency,
+            config.history,
+            config
+                .history_path
+                .as_deref()
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|| "none".to_owned()),
             config.api_url,
             config.user_agent
         );
@@ -99,13 +126,24 @@ async fn main() -> anyhow::Result<()> {
     .context("download test failed")?;
 
     let result = TestResult {
-        download_mbps: download_result.mbps,
-        latency_ms: latency_result.latency_ms,
-        jitter_ms: latency_result.jitter_ms,
-        bytes_downloaded: download_result.bytes_downloaded,
-        duration_seconds: download_result.duration_seconds,
-        connections: config.connections,
-        latency_samples: latency_result.samples,
+        schema_version: RESULT_SCHEMA_VERSION,
+        timestamp: Utc::now(),
+        download: Some(ThroughputResult {
+            mbps: download_result.mbps,
+            bytes: download_result.bytes_downloaded,
+            duration_seconds: download_result.duration_seconds,
+            connections: config.connections,
+        }),
+        upload: None,
+        unloaded_latency: Some(LatencySummary {
+            latency_ms: latency_result.latency_ms,
+            jitter_ms: latency_result.jitter_ms,
+            samples: latency_result.samples,
+            attempted_samples: latency_result.attempted_samples,
+            failed_samples: latency_result.failed_samples,
+        }),
+        loaded_download_latency: None,
+        loaded_upload_latency: None,
         server_count: targets.len(),
         server_host: primary_target.host.clone(),
     };
