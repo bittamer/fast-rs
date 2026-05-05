@@ -1,7 +1,7 @@
 mod cli;
 mod config;
 mod download;
-mod fast_api;
+pub mod fast_api;
 mod latency;
 mod output;
 mod result;

@@ -1,0 +1,36 @@
+{
+  "client": {
+    "ip": "203.0.113.10",
+    "asn": "64500",
+    "location": {
+      "city": "Adelaide",
+      "country": "AU"
+    }
+  },
+  "targets": [
+    {
+      "name": "https://ipv4-c079-sin001-ix.1.oca.nflxvideo.net/speedtest?c=au&n=214155&v=109&e=1777944673&t=example_token_1",
+      "url": "https://ipv4-c079-sin001-ix.1.oca.nflxvideo.net/speedtest?c=au&n=214155&v=109&e=1777944673&t=example_token_1",
+      "location": {
+        "city": "Singapore",
+        "country": "SG"
+      }
+    },
+    {
+      "name": "https://ipv4-c085-hkg001-ix.1.oca.nflxvideo.net/speedtest?c=au&n=214155&v=37&e=1777944673&t=example_token_2",
+      "url": "https://ipv4-c085-hkg001-ix.1.oca.nflxvideo.net/speedtest?c=au&n=214155&v=37&e=1777944673&t=example_token_2",
+      "location": {
+        "city": "Tsuen Wan",
+        "country": "HK"
+      }
+    },
+    {
+      "name": "https://ipv4-c192-tyo001-ix.1.oca.nflxvideo.net/speedtest?c=au&n=214155&v=26&e=1777944673&t=example_token_3",
+      "url": "https://ipv4-c192-tyo001-ix.1.oca.nflxvideo.net/speedtest?c=au&n=214155&v=26&e=1777944673&t=example_token_3",
+      "location": {
+        "city": "Tokyo",
+        "country": "JP"
+      }
+    }
+  ]
+}

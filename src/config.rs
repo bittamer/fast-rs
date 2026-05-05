@@ -7,7 +7,6 @@ pub const DEFAULT_DURATION_SECONDS: u64 = 10;
 pub const DEFAULT_CONNECTIONS: usize = 8;
 pub const DEFAULT_LATENCY_SAMPLES: usize = 10;
 pub const DEFAULT_TIMEOUT_SECONDS: u64 = 10;
-pub const DEFAULT_API_URL: &str = "https://api.fast.com/netflix/speedtest/v2?https=true&token=YXNkZmFzZGxmbnNkYWZoYXNkZmhrYWxm&urlCount=5";
 pub const DEFAULT_USER_AGENT: &str = concat!("fast-rs/", env!("CARGO_PKG_VERSION"));
 
 pub const MAX_DURATION_SECONDS: u64 = 300;
@@ -104,6 +103,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fast_api::DEFAULT_API_URL;
 
     fn default_args() -> Args {
         Args {
