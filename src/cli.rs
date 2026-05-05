@@ -1,5 +1,10 @@
 use clap::Parser;
 
+use crate::config::{
+    DEFAULT_API_URL, DEFAULT_CONNECTIONS, DEFAULT_DURATION_SECONDS, DEFAULT_LATENCY_SAMPLES,
+    DEFAULT_TIMEOUT_SECONDS, DEFAULT_USER_AGENT,
+};
+
 #[derive(Debug, Parser)]
 #[command(
     author,
@@ -8,19 +13,19 @@ use clap::Parser;
 )]
 pub struct Args {
     /// Download test duration in seconds
-    #[arg(long, default_value_t = 10)]
+    #[arg(long, default_value_t = DEFAULT_DURATION_SECONDS, value_name = "SECONDS")]
     pub duration: u64,
 
     /// Number of concurrent download streams
-    #[arg(long, default_value_t = 8)]
+    #[arg(long, default_value_t = DEFAULT_CONNECTIONS, value_name = "N")]
     pub connections: usize,
 
     /// Number of latency samples to collect
-    #[arg(long, default_value_t = 10)]
+    #[arg(long, default_value_t = DEFAULT_LATENCY_SAMPLES, value_name = "N")]
     pub latency_samples: usize,
 
     /// HTTP request timeout in seconds
-    #[arg(long, default_value_t = 10)]
+    #[arg(long, default_value_t = DEFAULT_TIMEOUT_SECONDS, value_name = "SECONDS")]
     pub timeout: u64,
 
     /// Emit machine-readable JSON
@@ -44,10 +49,10 @@ pub struct Args {
     pub no_progress: bool,
 
     /// Override Fast.com speedtest API URL
-    #[arg(long)]
-    pub api_url: Option<String>,
+    #[arg(long, default_value = DEFAULT_API_URL, value_name = "URL")]
+    pub api_url: String,
 
     /// Override HTTP User-Agent
-    #[arg(long)]
-    pub user_agent: Option<String>,
+    #[arg(long, default_value = DEFAULT_USER_AGENT, value_name = "STRING")]
+    pub user_agent: String,
 }
