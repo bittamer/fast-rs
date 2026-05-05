@@ -3,8 +3,8 @@ mod config;
 pub mod download;
 pub mod fast_api;
 pub mod latency;
-mod output;
-mod result;
+pub mod output;
+pub mod result;
 
 use clap::Parser;
 
