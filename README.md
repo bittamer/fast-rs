@@ -7,6 +7,7 @@
 - Download throughput
 - Upload throughput
 - Unloaded HTTP latency
+- Loaded HTTP latency
 - HTTP jitter
 
 It is built as a single Rust binary, supports text, JSON, and simple numeric output, and keeps Fast.com-specific endpoint behavior isolated so the project is easier to update if that private API changes.
@@ -99,8 +100,9 @@ The command performs these steps:
 3. Fetches Fast.com/Netflix speed test targets.
 4. Uses the first target for unloaded latency sampling.
 5. Runs concurrent download and/or upload workers for the requested duration.
-6. Aggregates metrics into one result.
-7. Prints text, JSON, or simple output.
+6. Optionally samples latency while download and/or upload load is active.
+7. Aggregates metrics into one result.
+8. Prints text, JSON, or simple output.
 
 ## Metrics
 
@@ -126,6 +128,8 @@ jitter = average(abs(sample[n] - sample[n - 1]))
 
 Failed latency samples are ignored when at least one sample succeeds. If all latency samples fail, the command exits with an error.
 
+Loaded latency is measured while transfer workers are active. Download and upload loaded latency are reported separately when both directions are tested.
+
 ## Output Modes
 
 Default text output:
@@ -139,6 +143,10 @@ Download: 418.7 Mbps
 Upload:   42.1 Mbps
 Latency:  23.4 ms
 Jitter:   3.8 ms
+Loaded Download Latency: 96.2 ms
+Loaded Download Jitter:  11.5 ms
+Loaded Upload Latency: 84.7 ms
+Loaded Upload Jitter:  9.9 ms
 Server:   nrt20s12.netflix.com
 ```
 
@@ -171,8 +179,20 @@ fast-rs --json
     "attempted_samples": 3,
     "failed_samples": 0
   },
-  "loaded_download_latency": null,
-  "loaded_upload_latency": null,
+  "loaded_download_latency": {
+    "latency_ms": 96.2,
+    "jitter_ms": 11.5,
+    "samples": [90.0, 100.0, 98.6],
+    "attempted_samples": 3,
+    "failed_samples": 0
+  },
+  "loaded_upload_latency": {
+    "latency_ms": 84.7,
+    "jitter_ms": 9.9,
+    "samples": [80.0, 89.0, 85.1],
+    "attempted_samples": 3,
+    "failed_samples": 0
+  },
   "server_count": 3,
   "server_host": "nrt20s12.netflix.com"
 }
@@ -248,11 +268,11 @@ Skips the download speed test. This must be combined with `--upload`.
 
 ### `--loaded-latency`
 
-Reserved for loaded latency measurement. This option is visible but not implemented yet.
+Measures latency while transfer load is active. If download and upload are both enabled, `fast-rs` measures loaded download latency during the download phase and loaded upload latency during the upload phase.
 
 ### `--loaded-latency-interval <MS>`
 
-Reserved for loaded latency sampling interval. Default: `500`.
+Sets the interval between loaded latency samples. Default: `500`.
 
 ### `--history`
 
@@ -310,6 +330,18 @@ Run upload only:
 fast-rs --upload --no-download
 ```
 
+Measure loaded latency during download:
+
+```bash
+fast-rs --loaded-latency
+```
+
+Measure loaded latency during download and upload:
+
+```bash
+fast-rs --upload --loaded-latency
+```
+
 Use simple mode in a shell variable:
 
 ```bash
@@ -332,6 +364,7 @@ It exits nonzero when it cannot complete a required phase, including:
 - Fast.com target discovery failure
 - No targets returned
 - All latency samples failing
+- All requested loaded latency samples failing
 - Download workers receiving no bytes
 - Upload workers uploading no bytes
 - HTTP timeout or network failure that prevents a required result
@@ -368,4 +401,4 @@ cargo run -- --duration 1 --connections 2 --latency-samples 3
 
 Fast.com uses private endpoints, not a stable public API. If that endpoint changes, target discovery or upload behavior may fail until the Fast.com-specific modules are updated.
 
-The current app does not implement loaded latency, bufferbloat measurement, ICMP ping, adaptive stopping, or persistent history.
+The current app does not implement persistent history, ICMP ping, adaptive stopping, or a separate bufferbloat score beyond loaded latency reporting.

@@ -28,10 +28,6 @@ async fn main() -> anyhow::Result<()> {
         bail!("history subcommands are not implemented yet");
     }
 
-    if config.loaded_latency {
-        bail!("loaded latency is not implemented yet");
-    }
-
     if config.history {
         bail!("persistent history is not implemented yet");
     }
@@ -115,18 +111,44 @@ async fn main() -> anyhow::Result<()> {
             );
         }
     }
-    let download_result = if config.no_download {
-        None
-    } else {
-        Some(
-            download::measure_download(
+    let transfer_duration = Duration::from_secs(config.duration);
+    let loaded_latency_interval = Duration::from_millis(config.loaded_latency_interval);
+
+    let (download_result, loaded_download_latency) = if config.no_download {
+        (None, None)
+    } else if config.loaded_latency {
+        if config.verbose {
+            eprintln!("Measuring loaded latency during download");
+        }
+        let (download_result, loaded_latency_result) = tokio::join!(
+            download::measure_download(&client, &targets, config.connections, transfer_duration),
+            latency::measure_latency_for_duration(
                 &client,
-                &targets,
-                config.connections,
-                Duration::from_secs(config.duration),
+                primary_target,
+                loaded_latency_interval,
+                transfer_duration,
+                request_timeout,
+                latency::LatencyProbe::ZeroBytePost,
             )
-            .await
-            .context("download test failed")?,
+        );
+
+        (
+            Some(download_result.context("download test failed")?),
+            Some(loaded_latency_result.context("loaded download latency test failed")?),
+        )
+    } else {
+        (
+            Some(
+                download::measure_download(
+                    &client,
+                    &targets,
+                    config.connections,
+                    transfer_duration,
+                )
+                .await
+                .context("download test failed")?,
+            ),
+            None,
         )
     };
 
@@ -136,19 +158,37 @@ async fn main() -> anyhow::Result<()> {
             config.duration, config.connections
         );
     }
-    let upload_result = if config.upload {
-        Some(
-            upload::measure_upload(
+    let (upload_result, loaded_upload_latency) = if config.upload && config.loaded_latency {
+        if config.verbose {
+            eprintln!("Measuring loaded latency during upload");
+        }
+        let (upload_result, loaded_latency_result) = tokio::join!(
+            upload::measure_upload(&client, &targets, config.connections, transfer_duration),
+            latency::measure_latency_for_duration(
                 &client,
-                &targets,
-                config.connections,
-                Duration::from_secs(config.duration),
+                primary_target,
+                loaded_latency_interval,
+                transfer_duration,
+                request_timeout,
+                latency::LatencyProbe::ZeroBytePost,
             )
-            .await
-            .context("upload test failed")?,
+        );
+
+        (
+            Some(upload_result.context("upload test failed")?),
+            Some(loaded_latency_result.context("loaded upload latency test failed")?),
+        )
+    } else if config.upload {
+        (
+            Some(
+                upload::measure_upload(&client, &targets, config.connections, transfer_duration)
+                    .await
+                    .context("upload test failed")?,
+            ),
+            None,
         )
     } else {
-        None
+        (None, None)
     };
 
     let result = TestResult {
@@ -166,15 +206,9 @@ async fn main() -> anyhow::Result<()> {
             duration_seconds: result.duration_seconds,
             connections: config.connections,
         }),
-        unloaded_latency: Some(LatencySummary {
-            latency_ms: latency_result.latency_ms,
-            jitter_ms: latency_result.jitter_ms,
-            samples: latency_result.samples,
-            attempted_samples: latency_result.attempted_samples,
-            failed_samples: latency_result.failed_samples,
-        }),
-        loaded_download_latency: None,
-        loaded_upload_latency: None,
+        unloaded_latency: Some(latency_summary(latency_result)),
+        loaded_download_latency: loaded_download_latency.map(latency_summary),
+        loaded_upload_latency: loaded_upload_latency.map(latency_summary),
         server_count: targets.len(),
         server_host: primary_target.host.clone(),
     };
@@ -183,6 +217,16 @@ async fn main() -> anyhow::Result<()> {
     print!("{rendered}");
 
     Ok(())
+}
+
+fn latency_summary(result: latency::LatencyResult) -> LatencySummary {
+    LatencySummary {
+        latency_ms: result.latency_ms,
+        jitter_ms: result.jitter_ms,
+        samples: result.samples,
+        attempted_samples: result.attempted_samples,
+        failed_samples: result.failed_samples,
+    }
 }
 
 fn output_format(config: &Config) -> OutputFormat {

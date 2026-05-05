@@ -10,6 +10,17 @@ pub struct SpeedtestTarget {
     pub host: Option<String>,
 }
 
+pub fn latency_probe_url(target: &SpeedtestTarget) -> Url {
+    let mut url = target.url.clone();
+    let path = url.path();
+
+    if path.contains("/range/") {
+        url.set_path(&path.replacen("/range/", "/range/0-0", 1));
+    }
+
+    url
+}
+
 #[derive(Debug, Deserialize)]
 struct SpeedtestApiResponse {
     targets: Vec<ApiTarget>,

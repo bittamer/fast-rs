@@ -2,9 +2,9 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use futures_util::StreamExt;
-use reqwest::header::RANGE;
+use reqwest::header::{CONTENT_LENGTH, RANGE};
 
-use crate::fast_api::SpeedtestTarget;
+use crate::fast_api::{SpeedtestTarget, latency_probe_url};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LatencyResult {
@@ -13,6 +13,12 @@ pub struct LatencyResult {
     pub samples: Vec<f64>,
     pub attempted_samples: usize,
     pub failed_samples: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LatencyProbe {
+    HeadThenRangedGet,
+    ZeroBytePost,
 }
 
 pub async fn measure_latency(
@@ -29,7 +35,14 @@ pub async fn measure_latency(
     let mut failed_samples = 0;
 
     for _ in 0..sample_count {
-        match sample_latency(client, target, request_timeout).await {
+        match sample_latency(
+            client,
+            target,
+            request_timeout,
+            LatencyProbe::HeadThenRangedGet,
+        )
+        .await
+        {
             Ok(duration) => samples.push(duration.as_secs_f64() * 1_000.0),
             Err(_) => failed_samples += 1,
         }
@@ -51,14 +64,78 @@ pub async fn measure_latency(
     })
 }
 
+pub async fn measure_latency_for_duration(
+    client: &reqwest::Client,
+    target: &SpeedtestTarget,
+    interval: Duration,
+    duration: Duration,
+    request_timeout: Duration,
+    probe: LatencyProbe,
+) -> Result<LatencyResult> {
+    if interval.is_zero() {
+        bail!("loaded latency interval must be greater than zero");
+    }
+
+    if duration.is_zero() {
+        bail!("loaded latency duration must be greater than zero");
+    }
+
+    let started = Instant::now();
+    let deadline = started + duration;
+    let mut samples = Vec::new();
+    let mut attempted_samples = 0;
+    let mut failed_samples = 0;
+
+    loop {
+        attempted_samples += 1;
+        match sample_latency(client, target, request_timeout, probe).await {
+            Ok(duration) => samples.push(duration.as_secs_f64() * 1_000.0),
+            Err(_) => failed_samples += 1,
+        }
+
+        let now = Instant::now();
+        if now >= deadline {
+            break;
+        }
+
+        tokio::time::sleep((deadline - now).min(interval)).await;
+    }
+
+    if samples.is_empty() {
+        bail!("loaded latency test failed: all {attempted_samples} samples failed");
+    }
+
+    let latency_ms = median(&samples).expect("samples is non-empty");
+    let jitter_ms = jitter(&samples);
+
+    Ok(LatencyResult {
+        latency_ms,
+        jitter_ms,
+        samples,
+        attempted_samples,
+        failed_samples,
+    })
+}
+
 async fn sample_latency(
     client: &reqwest::Client,
     target: &SpeedtestTarget,
     request_timeout: Duration,
+    probe: LatencyProbe,
 ) -> Result<Duration> {
-    match time_head_request(client, target, request_timeout).await {
-        Ok(duration) => Ok(duration),
-        Err(_) => time_ranged_get_request(client, target, request_timeout).await,
+    match probe {
+        LatencyProbe::HeadThenRangedGet => {
+            match time_head_request(client, target, request_timeout).await {
+                Ok(duration) => Ok(duration),
+                Err(_) => time_ranged_get_request(client, target, request_timeout).await,
+            }
+        }
+        LatencyProbe::ZeroBytePost => {
+            match time_zero_byte_post_request(client, target, request_timeout).await {
+                Ok(duration) => Ok(duration),
+                Err(_) => time_ranged_get_request(client, target, request_timeout).await,
+            }
+        }
     }
 }
 
@@ -108,6 +185,33 @@ async fn time_ranged_get_request(
 
     if let Some(chunk) = next_chunk {
         chunk.context("latency ranged GET body read failed")?;
+    }
+
+    Ok(started.elapsed())
+}
+
+async fn time_zero_byte_post_request(
+    client: &reqwest::Client,
+    target: &SpeedtestTarget,
+    request_timeout: Duration,
+) -> Result<Duration> {
+    let started = Instant::now();
+    let response = tokio::time::timeout(
+        request_timeout,
+        client
+            .post(latency_probe_url(target))
+            .header(CONTENT_LENGTH, 0)
+            .send(),
+    )
+    .await
+    .context("latency zero-byte POST request timed out")?
+    .context("latency zero-byte POST request failed")?;
+
+    if !response.status().is_success() {
+        bail!(
+            "latency zero-byte POST request returned {}",
+            response.status()
+        );
     }
 
     Ok(started.elapsed())
@@ -239,6 +343,87 @@ mod tests {
             .expect_err("all failed samples should fail latency");
 
         assert!(error.to_string().contains("all 1 samples failed"));
+    }
+
+    #[tokio::test]
+    async fn measure_latency_for_duration_takes_multiple_samples() {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("test server should bind");
+        let address = listener.local_addr().expect("test server should have addr");
+
+        tokio::spawn(async move {
+            for _ in 0..3 {
+                serve_response(
+                    &listener,
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await;
+            }
+        });
+
+        let target = SpeedtestTarget {
+            url: Url::parse(&format!("http://{address}/speedtest")).expect("url should parse"),
+            host: Some(address.ip().to_string()),
+        };
+        let client = reqwest::Client::new();
+
+        let result = measure_latency_for_duration(
+            &client,
+            &target,
+            Duration::from_millis(10),
+            Duration::from_millis(25),
+            Duration::from_secs(2),
+            LatencyProbe::ZeroBytePost,
+        )
+        .await
+        .expect("duration sampler should succeed");
+
+        assert!(result.attempted_samples >= 2);
+        assert_eq!(result.failed_samples, 0);
+        assert_eq!(result.samples.len(), result.attempted_samples);
+    }
+
+    #[tokio::test]
+    async fn measure_latency_for_duration_fails_when_all_samples_fail() {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("test server should bind");
+        let address = listener.local_addr().expect("test server should have addr");
+
+        tokio::spawn(async move {
+            for _ in 0..3 {
+                serve_response(
+                    &listener,
+                    b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await;
+                serve_response(
+                    &listener,
+                    b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await;
+            }
+        });
+
+        let target = SpeedtestTarget {
+            url: Url::parse(&format!("http://{address}/speedtest")).expect("url should parse"),
+            host: Some(address.ip().to_string()),
+        };
+        let client = reqwest::Client::new();
+
+        let error = measure_latency_for_duration(
+            &client,
+            &target,
+            Duration::from_millis(10),
+            Duration::from_millis(25),
+            Duration::from_secs(2),
+            LatencyProbe::ZeroBytePost,
+        )
+        .await
+        .expect_err("all failed samples should fail loaded latency");
+
+        assert!(error.to_string().contains("all"));
     }
 
     async fn serve_response(listener: &TcpListener, response: &[u8]) {
