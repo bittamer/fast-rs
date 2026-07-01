@@ -2,6 +2,9 @@ use anyhow::{Result, bail};
 
 use crate::result::{LatencySummary, TestResult};
 
+#[path = "ui.rs"]
+pub mod ui;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputFormat {
     Text,

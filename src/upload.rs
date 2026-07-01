@@ -1,7 +1,3 @@
-use std::sync::{
-    Arc,
-    atomic::{AtomicU64, Ordering},
-};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -11,7 +7,7 @@ use reqwest::header::{CONTENT_LENGTH, CONTENT_TYPE};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, timeout_at};
 
-use crate::download::calculate_mbps;
+use crate::download::{TransferProgress, calculate_mbps};
 use crate::fast_api::SpeedtestTarget;
 
 const UPLOAD_CHUNK_BYTES: usize = 64 * 1024;
@@ -38,6 +34,23 @@ pub async fn measure_upload(
     connections: usize,
     duration: Duration,
 ) -> Result<UploadResult> {
+    measure_upload_with_progress(
+        client,
+        targets,
+        connections,
+        duration,
+        TransferProgress::new(),
+    )
+    .await
+}
+
+pub async fn measure_upload_with_progress(
+    client: &reqwest::Client,
+    targets: &[SpeedtestTarget],
+    connections: usize,
+    duration: Duration,
+    progress: TransferProgress,
+) -> Result<UploadResult> {
     if targets.is_empty() {
         bail!("upload test requires at least one target");
     }
@@ -57,8 +70,9 @@ pub async fn measure_upload(
     for connection_index in 0..connections {
         let client = client.clone();
         let target = targets[connection_index % targets.len()].clone();
+        let progress = progress.clone();
 
-        workers.spawn(async move { run_worker(client, target, deadline).await });
+        workers.spawn(async move { run_worker(client, target, deadline, progress).await });
     }
 
     let mut bytes_uploaded = 0_u64;
@@ -85,15 +99,17 @@ async fn run_worker(
     client: reqwest::Client,
     target: SpeedtestTarget,
     deadline: Instant,
+    progress: TransferProgress,
 ) -> Result<WorkerResult> {
     let mut bytes_uploaded = 0_u64;
 
     while Instant::now() < deadline {
-        let request_counter = Arc::new(AtomicU64::new(0));
+        let request_progress = TransferProgress::new();
         let body = reqwest::Body::wrap_stream(upload_stream(
             UPLOAD_REQUEST_BYTES,
             deadline,
-            Arc::clone(&request_counter),
+            request_progress.clone(),
+            progress.clone(),
         ));
 
         let request = client
@@ -106,14 +122,14 @@ async fn run_worker(
         match timeout_at(deadline, request).await {
             Ok(Ok(response)) => {
                 bytes_uploaded =
-                    bytes_uploaded.saturating_add(request_counter.load(Ordering::Relaxed));
+                    bytes_uploaded.saturating_add(request_progress.bytes_transferred());
                 response
                     .error_for_status()
                     .context("upload request returned an error status")?;
             }
             Ok(Err(error)) => {
                 bytes_uploaded =
-                    bytes_uploaded.saturating_add(request_counter.load(Ordering::Relaxed));
+                    bytes_uploaded.saturating_add(request_progress.bytes_transferred());
                 if bytes_uploaded > 0 {
                     break;
                 }
@@ -122,7 +138,7 @@ async fn run_worker(
             }
             Err(_) => {
                 bytes_uploaded =
-                    bytes_uploaded.saturating_add(request_counter.load(Ordering::Relaxed));
+                    bytes_uploaded.saturating_add(request_progress.bytes_transferred());
                 break;
             }
         }
@@ -134,12 +150,14 @@ async fn run_worker(
 fn upload_stream(
     total_bytes: u64,
     deadline: Instant,
-    bytes_uploaded: Arc<AtomicU64>,
+    request_progress: TransferProgress,
+    total_progress: TransferProgress,
 ) -> impl futures_util::Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static {
     let chunk = Bytes::from(vec![0_u8; UPLOAD_CHUNK_BYTES]);
 
     stream::unfold((0_u64, chunk), move |(sent, chunk)| {
-        let bytes_uploaded = Arc::clone(&bytes_uploaded);
+        let request_progress = request_progress.clone();
+        let total_progress = total_progress.clone();
 
         async move {
             if sent >= total_bytes || Instant::now() >= deadline {
@@ -154,7 +172,8 @@ fn upload_stream(
                 chunk.slice(..chunk_len)
             };
 
-            bytes_uploaded.fetch_add(chunk_len as u64, Ordering::Relaxed);
+            request_progress.add_bytes(chunk_len as u64);
+            total_progress.add_bytes(chunk_len as u64);
 
             Some((Ok(next_chunk), (sent + chunk_len as u64, chunk)))
         }
@@ -207,6 +226,32 @@ mod tests {
 
         assert!(result.bytes_uploaded > 0);
         assert!(result.duration_seconds > 0.0);
+        assert!(result.mbps > 0.0);
+    }
+
+    #[tokio::test]
+    async fn upload_progress_updates_and_matches_result_total() {
+        let server = TestServer::start().await;
+        let target = target_for_url(&server.url("/speedtest"));
+        let progress = TransferProgress::new();
+        let observer = progress.clone();
+
+        let handle = tokio::spawn(async move {
+            let client = reqwest::Client::new();
+            let targets = vec![target];
+
+            measure_upload_with_progress(&client, &targets, 2, Duration::from_millis(150), progress)
+                .await
+        });
+
+        let observed = wait_for_progress(&observer).await;
+        let result = handle
+            .await
+            .expect("upload task should join")
+            .expect("upload should send bytes");
+
+        assert!(observed > 0);
+        assert_eq!(observer.bytes_transferred(), result.bytes_uploaded);
         assert!(result.mbps > 0.0);
     }
 
@@ -274,6 +319,21 @@ mod tests {
             .expect("test listener should have addr");
         drop(listener);
         format!("http://{address}/speedtest")
+    }
+
+    async fn wait_for_progress(progress: &TransferProgress) -> u64 {
+        tokio::time::timeout(Duration::from_secs(1), async {
+            loop {
+                let bytes = progress.bytes_transferred();
+                if bytes > 0 {
+                    return bytes;
+                }
+
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("progress should update")
     }
 
     struct TestServer {

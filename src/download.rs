@@ -1,3 +1,7 @@
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -14,6 +18,38 @@ pub struct DownloadResult {
     pub duration_seconds: f64,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct TransferProgress {
+    bytes_transferred: Arc<AtomicU64>,
+}
+
+impl TransferProgress {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn bytes_transferred(&self) -> u64 {
+        self.bytes_transferred.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn add_bytes(&self, bytes: u64) {
+        let mut current = self.bytes_transferred.load(Ordering::Relaxed);
+
+        loop {
+            let next = current.saturating_add(bytes);
+            match self.bytes_transferred.compare_exchange_weak(
+                current,
+                next,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => break,
+                Err(actual) => current = actual,
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct WorkerResult {
     bytes_downloaded: u64,
@@ -24,6 +60,23 @@ pub async fn measure_download(
     targets: &[SpeedtestTarget],
     connections: usize,
     duration: Duration,
+) -> Result<DownloadResult> {
+    measure_download_with_progress(
+        client,
+        targets,
+        connections,
+        duration,
+        TransferProgress::new(),
+    )
+    .await
+}
+
+pub async fn measure_download_with_progress(
+    client: &reqwest::Client,
+    targets: &[SpeedtestTarget],
+    connections: usize,
+    duration: Duration,
+    progress: TransferProgress,
 ) -> Result<DownloadResult> {
     if targets.is_empty() {
         bail!("download test requires at least one target");
@@ -44,8 +97,9 @@ pub async fn measure_download(
     for connection_index in 0..connections {
         let client = client.clone();
         let target = targets[connection_index % targets.len()].clone();
+        let progress = progress.clone();
 
-        workers.spawn(async move { run_worker(client, target, deadline).await });
+        workers.spawn(async move { run_worker(client, target, deadline, progress).await });
     }
 
     let mut bytes_downloaded = 0_u64;
@@ -72,6 +126,7 @@ async fn run_worker(
     client: reqwest::Client,
     target: SpeedtestTarget,
     deadline: Instant,
+    progress: TransferProgress,
 ) -> Result<WorkerResult> {
     let mut bytes_downloaded = 0_u64;
 
@@ -90,7 +145,9 @@ async fn run_worker(
         loop {
             match timeout_at(deadline, stream.next()).await {
                 Ok(Some(Ok(chunk))) => {
-                    bytes_downloaded = bytes_downloaded.saturating_add(chunk.len() as u64);
+                    let chunk_len = chunk.len() as u64;
+                    bytes_downloaded = bytes_downloaded.saturating_add(chunk_len);
+                    progress.add_bytes(chunk_len);
                 }
                 Ok(Some(Err(error))) => {
                     return Err(error).context("download response body read failed");
@@ -127,6 +184,17 @@ mod tests {
         assert_eq!(calculate_mbps(125_000_000, 1.0), 1_000.0);
         assert_eq!(calculate_mbps(0, 10.0), 0.0);
         assert_eq!(calculate_mbps(1_000, 0.0), 0.0);
+    }
+
+    #[test]
+    fn transfer_progress_counts_and_saturates() {
+        let progress = TransferProgress::new();
+
+        progress.add_bytes(42);
+        assert_eq!(progress.bytes_transferred(), 42);
+
+        progress.add_bytes(u64::MAX);
+        assert_eq!(progress.bytes_transferred(), u64::MAX);
     }
 
     #[tokio::test]
@@ -168,6 +236,38 @@ mod tests {
 
         assert!(result.bytes_downloaded > 0);
         assert!(result.duration_seconds > 0.0);
+        assert!(result.mbps > 0.0);
+    }
+
+    #[tokio::test]
+    async fn download_progress_updates_and_matches_result_total() {
+        let server = TestServer::start(&[0_u8; 16_384]).await;
+        let target = target_for_url(&server.url("/speedtest"));
+        let progress = TransferProgress::new();
+        let observer = progress.clone();
+
+        let handle = tokio::spawn(async move {
+            let client = reqwest::Client::new();
+            let targets = vec![target];
+
+            measure_download_with_progress(
+                &client,
+                &targets,
+                2,
+                Duration::from_millis(100),
+                progress,
+            )
+            .await
+        });
+
+        let observed = wait_for_progress(&observer).await;
+        let result = handle
+            .await
+            .expect("download task should join")
+            .expect("download should receive bytes");
+
+        assert!(observed > 0);
+        assert_eq!(observer.bytes_transferred(), result.bytes_downloaded);
         assert!(result.mbps > 0.0);
     }
 
@@ -217,6 +317,21 @@ mod tests {
             .expect("test listener should have addr");
         drop(listener);
         format!("http://{address}/speedtest")
+    }
+
+    async fn wait_for_progress(progress: &TransferProgress) -> u64 {
+        tokio::time::timeout(Duration::from_secs(1), async {
+            loop {
+                let bytes = progress.bytes_transferred();
+                if bytes > 0 {
+                    return bytes;
+                }
+
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("progress should update")
     }
 
     struct TestServer {

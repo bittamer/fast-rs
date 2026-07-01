@@ -3,6 +3,7 @@ mod config;
 pub mod download;
 pub mod fast_api;
 pub mod history;
+mod history_output;
 pub mod latency;
 pub mod output;
 pub mod result;
@@ -240,16 +241,14 @@ fn run_history_command(config: &Config, command: HistoryCommand) -> anyhow::Resu
             if json {
                 println!("{}", serde_json::to_string_pretty(&results)?);
             } else if results.is_empty() {
-                println!("No history");
+                println!("{}", history_output::EMPTY_HISTORY_MESSAGE);
             } else {
-                for result in results {
-                    println!("{}", history_line(&result));
-                }
+                print!("{}", history_output::render_list(&results));
             }
         }
         HistoryCommand::Latest { json } => {
             let Some(result) = history::latest_result(&path)? else {
-                println!("No history");
+                println!("{}", history_output::EMPTY_HISTORY_MESSAGE);
                 return Ok(());
             };
 
@@ -277,34 +276,6 @@ fn history_path(config: &Config) -> anyhow::Result<std::path::PathBuf> {
         Some(path) => Ok(path.clone()),
         None => history::default_history_path(),
     }
-}
-
-fn history_line(result: &TestResult) -> String {
-    let download = result
-        .download
-        .as_ref()
-        .map(|value| format!("{:.1} Mbps", value.mbps))
-        .unwrap_or_else(|| "-".to_owned());
-    let upload = result
-        .upload
-        .as_ref()
-        .map(|value| format!("{:.1} Mbps", value.mbps))
-        .unwrap_or_else(|| "-".to_owned());
-    let latency = result
-        .unloaded_latency
-        .as_ref()
-        .map(|value| format!("{:.1} ms", value.latency_ms))
-        .unwrap_or_else(|| "-".to_owned());
-    let server = result.server_host.as_deref().unwrap_or("unknown");
-
-    format!(
-        "{}  down={}  up={}  latency={}  server={}",
-        result.timestamp.to_rfc3339(),
-        download,
-        upload,
-        latency,
-        server
-    )
 }
 
 fn latency_summary(result: latency::LatencyResult) -> LatencySummary {
