@@ -4,11 +4,18 @@ use crate::result::TestResult;
 
 pub const MINT_HEX: &str = "#2EF8BB";
 pub const MINT_ANSI: &str = "\x1b[38;2;46;248;187m";
+pub const BLUE_ANSI: &str = "\x1b[38;2;116;199;255m";
+pub const PINK_ANSI: &str = "\x1b[38;2;255;120;190m";
+pub const AMBER_ANSI: &str = "\x1b[38;2;255;205;95m";
+pub const GREEN_ANSI: &str = "\x1b[38;2;120;245;160m";
 pub const MUTED_ANSI: &str = "\x1b[2m";
+pub const BOLD_ANSI: &str = "\x1b[1m";
 pub const RESET_ANSI: &str = "\x1b[0m";
 
 const DEFAULT_SPEED_WIDTH: usize = 6;
 const BRAILLE_RAMP: [char; 9] = ['⠀', '⡀', '⣀', '⣄', '⣤', '⣦', '⣶', '⣷', '⣿'];
+const BAR_FILLED: char = '█';
+const BAR_EMPTY: char = '░';
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpeedUnit {
@@ -99,6 +106,25 @@ pub fn braille_sparkline(values: &[f64], width: usize) -> String {
         .collect()
 }
 
+pub fn bar_chart(value: f64, max: f64, width: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
+
+    if !value.is_finite() || !max.is_finite() || max <= 0.0 {
+        return BAR_EMPTY.to_string().repeat(width);
+    }
+
+    let filled = ((value.max(0.0) / max) * width as f64).round() as usize;
+    let filled = filled.clamp(0, width);
+
+    format!(
+        "{}{}",
+        BAR_FILLED.to_string().repeat(filled),
+        BAR_EMPTY.to_string().repeat(width - filled)
+    )
+}
+
 pub fn compact_metric_line(
     label: &str,
     primary: impl fmt::Display,
@@ -122,13 +148,18 @@ pub fn compact_metric_line(
 
 pub fn compact_summary_lines(result: &TestResult, sparkline_width: usize) -> Vec<String> {
     let mut lines = Vec::new();
+    let max_transfer_mbps = max_transfer_mbps(result);
 
     if let Some(download) = &result.download {
         lines.push(compact_metric_line(
             "down",
             fixed_width_speed(download.mbps),
             None,
-            None,
+            Some(&bar_chart(
+                download.mbps,
+                max_transfer_mbps,
+                sparkline_width,
+            )),
         ));
     }
 
@@ -137,7 +168,7 @@ pub fn compact_summary_lines(result: &TestResult, sparkline_width: usize) -> Vec
             "up",
             fixed_width_speed(upload.mbps),
             None,
-            None,
+            Some(&bar_chart(upload.mbps, max_transfer_mbps, sparkline_width)),
         ));
     }
 
@@ -184,6 +215,121 @@ pub fn compact_summary(result: &TestResult, sparkline_width: usize) -> String {
     } else {
         format!("{}\n", lines.join("\n"))
     }
+}
+
+pub fn compact_summary_colored(result: &TestResult, sparkline_width: usize) -> String {
+    let lines = compact_summary_lines_styled(result, sparkline_width);
+
+    if lines.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n", lines.join("\n"))
+    }
+}
+
+fn compact_summary_lines_styled(result: &TestResult, sparkline_width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    let max_transfer_mbps = max_transfer_mbps(result);
+
+    if let Some(download) = &result.download {
+        lines.push(styled_metric_line(
+            "down",
+            fixed_width_speed(download.mbps),
+            None,
+            Some(&bar_chart(
+                download.mbps,
+                max_transfer_mbps,
+                sparkline_width,
+            )),
+            MINT_ANSI,
+        ));
+    }
+
+    if let Some(upload) = &result.upload {
+        lines.push(styled_metric_line(
+            "up",
+            fixed_width_speed(upload.mbps),
+            None,
+            Some(&bar_chart(upload.mbps, max_transfer_mbps, sparkline_width)),
+            BLUE_ANSI,
+        ));
+    }
+
+    if let Some(latency) = &result.unloaded_latency {
+        let sparkline = braille_sparkline(&latency.samples, sparkline_width);
+        let detail = format!("jitter {:>4.1} ms", latency.jitter_ms);
+
+        lines.push(styled_metric_line(
+            "latency",
+            format!("{:>6.1} ms", latency.latency_ms),
+            Some(&detail),
+            Some(&sparkline),
+            AMBER_ANSI,
+        ));
+    }
+
+    if let Some(latency) = &result.loaded_download_latency {
+        lines.push(styled_metric_line(
+            "down lat",
+            format!("{:>6.1} ms", latency.latency_ms),
+            Some(&format!("jitter {:>4.1} ms", latency.jitter_ms)),
+            Some(&braille_sparkline(&latency.samples, sparkline_width)),
+            GREEN_ANSI,
+        ));
+    }
+
+    if let Some(latency) = &result.loaded_upload_latency {
+        lines.push(styled_metric_line(
+            "up lat",
+            format!("{:>6.1} ms", latency.latency_ms),
+            Some(&format!("jitter {:>4.1} ms", latency.jitter_ms)),
+            Some(&braille_sparkline(&latency.samples, sparkline_width)),
+            PINK_ANSI,
+        ));
+    }
+
+    lines.push(colorize(&metadata_line(result), MUTED_ANSI));
+
+    lines
+}
+
+fn styled_metric_line(
+    label: &str,
+    primary: impl fmt::Display,
+    detail: Option<&str>,
+    sparkline: Option<&str>,
+    accent: &str,
+) -> String {
+    let mut line = format!(
+        "{} {}",
+        colorize(&format!("{label:<8}"), accent),
+        colorize(&primary.to_string(), BOLD_ANSI)
+    );
+
+    if let Some(sparkline) = sparkline.filter(|value| !value.is_empty()) {
+        line.push_str("  ");
+        line.push_str(&colorize(sparkline, accent));
+    }
+
+    if let Some(detail) = detail {
+        line.push_str("  ");
+        line.push_str(&colorize(detail, MUTED_ANSI));
+    }
+
+    line
+}
+
+fn colorize(value: &str, color: &str) -> String {
+    format!("{color}{value}{RESET_ANSI}")
+}
+
+fn max_transfer_mbps(result: &TestResult) -> f64 {
+    [result.download.as_ref(), result.upload.as_ref()]
+        .into_iter()
+        .flatten()
+        .map(|throughput| throughput.mbps)
+        .filter(|value| value.is_finite())
+        .fold(0.0, f64::max)
 }
 
 fn sample_values(values: &[f64], width: usize) -> Vec<f64> {
@@ -298,6 +444,13 @@ mod tests {
     }
 
     #[test]
+    fn bar_chart_uses_requested_width_and_relative_fill() {
+        assert_eq!(bar_chart(50.0, 100.0, 8), "████░░░░");
+        assert_eq!(bar_chart(100.0, 100.0, 8), "████████");
+        assert_eq!(bar_chart(0.0, 0.0, 4), "░░░░");
+    }
+
+    #[test]
     fn builds_compact_summary_with_download_upload_and_latency() {
         let result = TestResult {
             schema_version: RESULT_SCHEMA_VERSION,
@@ -332,8 +485,8 @@ mod tests {
         let lines = compact_summary_lines(&result, 4);
 
         assert_eq!(lines.len(), 4);
-        assert_eq!(lines[0], "down      418.7 Mbps");
-        assert_eq!(lines[1], "up          1.2 Gbps");
+        assert_eq!(lines[0], "down      418.7 Mbps  █░░░");
+        assert_eq!(lines[1], "up          1.2 Gbps  ████");
         assert!(lines[2].starts_with("latency    23.4 ms  "));
         assert!(lines[2].contains("jitter  3.8 ms"));
         assert_eq!(
@@ -377,5 +530,42 @@ mod tests {
 
         assert!(lines[0].starts_with("up lat"));
         assert!(lines[0].contains("jitter 11.5 ms"));
+    }
+
+    #[test]
+    fn colored_summary_styles_labels_values_and_charts() {
+        let result = TestResult {
+            schema_version: RESULT_SCHEMA_VERSION,
+            timestamp: chrono::Utc
+                .with_ymd_and_hms(2026, 5, 5, 10, 15, 30)
+                .unwrap(),
+            download: Some(ThroughputResult {
+                mbps: 418.7,
+                bytes: 523_375_000,
+                duration_seconds: 10.0,
+                connections: 8,
+            }),
+            upload: None,
+            unloaded_latency: Some(LatencySummary {
+                latency_ms: 23.4,
+                jitter_ms: 3.8,
+                samples: vec![22.8, 23.9, 23.1],
+                attempted_samples: 3,
+                failed_samples: 0,
+            }),
+            loaded_download_latency: None,
+            loaded_upload_latency: None,
+            server_count: 3,
+            server_host: Some("nrt20s12.netflix.com".to_owned()),
+        };
+
+        let output = compact_summary_colored(&result, 4);
+
+        assert!(output.contains(MINT_ANSI));
+        assert!(output.contains(AMBER_ANSI));
+        assert!(output.contains(BOLD_ANSI));
+        assert!(output.contains(MUTED_ANSI));
+        assert!(output.contains(RESET_ANSI));
+        assert!(output.contains("████"));
     }
 }

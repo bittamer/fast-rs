@@ -10,7 +10,7 @@ pub mod output;
 pub mod result;
 pub mod upload;
 
-use std::time::Duration;
+use std::{io::IsTerminal, time::Duration};
 
 use anyhow::Context;
 use chrono::Utc;
@@ -272,7 +272,7 @@ async fn main() -> anyhow::Result<()> {
     };
 
     status_line.clear()?;
-    let rendered = output::render(&result, output_format(&config))?;
+    let rendered = render_result(&result, &config)?;
 
     if config.history {
         let history_path = history_path(&config)?;
@@ -360,5 +360,13 @@ fn output_format(config: &Config) -> OutputFormat {
         OutputFormat::Json
     } else {
         OutputFormat::Text
+    }
+}
+
+fn render_result(result: &TestResult, config: &Config) -> anyhow::Result<String> {
+    if !config.json && !config.simple && std::io::stdout().is_terminal() {
+        Ok(output::render_text_colored(result))
+    } else {
+        output::render(result, output_format(config))
     }
 }

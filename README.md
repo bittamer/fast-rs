@@ -138,7 +138,7 @@ For a test run, `fast-rs`:
 9. Saves the result when `--history` is set.
 10. Prints compact text, JSON, or simple output.
 
-During interactive text runs, transfer phases also render a single live progress line with current speed, a small sparkline, and peak speed. Live progress is written to stderr and is disabled automatically for JSON, simple, quiet, no-progress, and redirected or non-TTY output streams.
+During interactive text runs, transfer phases also render a single live progress line with current speed, a small sparkline, and peak speed. The final summary uses compact bars/sparklines and color when stdout is an interactive terminal. Live progress is written to stderr and is disabled automatically for JSON, simple, quiet, no-progress, and redirected or non-TTY output streams.
 
 History subcommands read or mutate the history file directly and do not perform network tests.
 
@@ -176,7 +176,7 @@ Default interactive terminal output shows live progress during transfer phases:
   down  418.7 Mbps  ⣀⣄⣤⣦⣶⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿  peak 472.2
 ```
 
-The live line is cleared before the final compact summary is printed.
+The live line is cleared before the final compact summary is printed. In an interactive terminal, labels, values, and charts are colored; redirected output remains plain text.
 
 Download-only final output:
 
@@ -185,7 +185,7 @@ fast-rs
 ```
 
 ```text
-down      418.7 Mbps
+down      418.7 Mbps  ████████████████████
 latency    23.4 ms  ⣀⣀⣀⣄⣄⣄⣿⣿⣿⣄⣄⣄⣄⣄⡀⡀⡀⡀⡀  jitter  3.8 ms
 server   nrt20s12.netflix.com  targets 3  2026-05-05T10:15:30+00:00
 ```
@@ -197,8 +197,8 @@ fast-rs --upload --loaded-latency
 ```
 
 ```text
-down      418.7 Mbps
-up         42.1 Mbps
+down      418.7 Mbps  ████████████████████
+up         42.1 Mbps  ██░░░░░░░░░░░░░░░░░░
 latency    23.4 ms  ⣀⣀⣀⣄⣄⣄⣿⣿⣿⣄⣄⣄⣄⣄⡀⡀⡀⡀⡀  jitter  3.8 ms
 down lat   96.2 ms  ⠀⠀⠀⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣶⣶⣶  jitter 11.5 ms
 up lat     84.7 ms  ⠀⠀⠀⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣶⣶⣶  jitter  9.9 ms
@@ -273,7 +273,7 @@ fast-rs > result.txt
 fast-rs --quiet
 ```
 
-`--no-progress` keeps the compact final text output but disables the live line. When stdout is not a TTY, such as with `> result.txt`, live progress is disabled automatically and the redirected file contains only the final summary. `--quiet` also disables live progress and suppresses nonessential text.
+`--no-progress` keeps the compact final text output but disables the live line. When stdout is not a TTY, such as with `> result.txt`, live progress and color are disabled automatically and the redirected file contains only the plain final summary. `--quiet` also disables live progress and suppresses nonessential text.
 
 ## Result Schema
 

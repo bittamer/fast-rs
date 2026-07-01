@@ -24,6 +24,10 @@ pub fn render_text(result: &TestResult) -> String {
     ui::compact_summary(result, 20)
 }
 
+pub fn render_text_colored(result: &TestResult) -> String {
+    ui::compact_summary_colored(result, 20)
+}
+
 pub fn render_json(result: &TestResult) -> Result<String> {
     let mut output = serde_json::to_string_pretty(result)?;
     output.push('\n');
@@ -76,10 +80,20 @@ mod tests {
     fn renders_human_readable_text() {
         let output = render_text(&sample_result());
 
-        assert!(output.starts_with("down      418.7 Mbps\n"));
+        assert!(output.starts_with("down      418.7 Mbps  "));
         assert!(output.contains("latency    23.4 ms"));
         assert!(output.contains("jitter  3.8 ms"));
         assert!(output.contains("server   nrt20s12.netflix.com"));
+        assert!(!output.contains("\x1b["));
+    }
+
+    #[test]
+    fn renders_colored_human_readable_text() {
+        let output = render_text_colored(&sample_result());
+
+        assert!(output.contains(ui::MINT_ANSI));
+        assert!(output.contains(ui::AMBER_ANSI));
+        assert!(output.contains(ui::RESET_ANSI));
     }
 
     #[test]
@@ -142,8 +156,8 @@ mod tests {
 
         let output = render_text(&result);
 
-        assert!(output.contains("down      418.7 Mbps\n"));
-        assert!(output.contains("up         42.1 Mbps\n"));
+        assert!(output.contains("down      418.7 Mbps  "));
+        assert!(output.contains("up         42.1 Mbps  "));
         assert!(output.contains("96.2 ms"));
         assert!(output.contains("84.7 ms"));
         assert!(output.contains("down lat"));
@@ -165,7 +179,7 @@ mod tests {
         let output = render_text(&result);
 
         assert!(!output.contains("down"));
-        assert!(output.contains("up         42.1 Mbps\n"));
+        assert!(output.contains("up         42.1 Mbps  "));
     }
 
     #[test]
@@ -176,7 +190,7 @@ mod tests {
         assert!(
             render(&result, OutputFormat::Text)
                 .unwrap()
-                .starts_with("down      418.7 Mbps\n")
+                .starts_with("down      418.7 Mbps  ")
         );
         assert!(
             render(&result, OutputFormat::Json)
