@@ -633,6 +633,10 @@ cargo run -- history latest --json --history-path "$tmp/history.jsonl"
 cargo run -- history clear --yes --history-path "$tmp/history.jsonl"
 ```
 
+## License
+
+`fast-rs` is licensed under the GNU General Public License v3.0 only. See [LICENSE](LICENSE).
+
 ## Limitations
 
 Fast.com uses private endpoints, not a stable public API. If that endpoint changes, target discovery, upload behavior, or latency probing may fail until the Fast.com-specific modules are updated.
