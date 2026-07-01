@@ -1,5 +1,7 @@
 # fast-rs MVP Implementation Plan
 
+Status: this is the original MVP implementation plan. The current CLI has since added upload, loaded latency, history, live terminal progress, and compact final text output; see `README.md` for current user-facing behavior.
+
 ## MVP Scope
 
 The MVP delivers a Rust CLI that runs:

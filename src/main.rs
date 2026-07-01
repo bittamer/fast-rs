@@ -39,6 +39,7 @@ async fn main() -> anyhow::Result<()> {
         config.quiet,
         config.no_progress,
     );
+    let mut status_line = live_ui::StatusLine::new(use_live_progress);
 
     if config.verbose {
         eprintln!(
@@ -72,7 +73,7 @@ async fn main() -> anyhow::Result<()> {
         .build()
         .context("failed to build HTTP client")?;
 
-    live_ui::write_status(use_live_progress, "finding server")?;
+    status_line.write("finding server")?;
     if config.verbose {
         eprintln!("Discovering Fast.com speedtest targets");
     }
@@ -96,7 +97,7 @@ async fn main() -> anyhow::Result<()> {
         );
         eprintln!("Measuring unloaded latency");
     }
-    live_ui::write_status(use_live_progress, "measuring latency")?;
+    status_line.write("measuring latency")?;
     let latency_result = latency::measure_latency(
         &client,
         primary_target,
@@ -270,7 +271,7 @@ async fn main() -> anyhow::Result<()> {
         server_host: primary_target.host.clone(),
     };
 
-    live_ui::clear_status(use_live_progress)?;
+    status_line.clear()?;
     let rendered = output::render(&result, output_format(&config))?;
 
     if config.history {
@@ -308,7 +309,11 @@ fn run_history_command(config: &Config, command: HistoryCommand) -> anyhow::Resu
         }
         HistoryCommand::Latest { json } => {
             let Some(result) = history::latest_result(&path)? else {
-                println!("{}", history_output::EMPTY_HISTORY_MESSAGE);
+                if json {
+                    println!("null");
+                } else {
+                    println!("{}", history_output::EMPTY_HISTORY_MESSAGE);
+                }
                 return Ok(());
             };
 

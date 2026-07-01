@@ -1,5 +1,7 @@
 # fast-rs Beyond-MVP Implementation Plan
 
+Status: this is an implementation planning document. The current CLI has since added live terminal progress and compact final text output; see `README.md` for current user-facing behavior.
+
 ## Scope
 
 This plan covers three post-MVP features:

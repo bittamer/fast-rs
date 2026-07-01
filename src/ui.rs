@@ -155,18 +155,18 @@ pub fn compact_summary_lines(result: &TestResult, sparkline_width: usize) -> Vec
 
     if let Some(latency) = &result.loaded_download_latency {
         lines.push(compact_metric_line(
-            "loaded",
+            "down lat",
             format!("{:>6.1} ms", latency.latency_ms),
-            Some(&format!("down jitter {:>4.1} ms", latency.jitter_ms)),
+            Some(&format!("jitter {:>4.1} ms", latency.jitter_ms)),
             Some(&braille_sparkline(&latency.samples, sparkline_width)),
         ));
     }
 
     if let Some(latency) = &result.loaded_upload_latency {
         lines.push(compact_metric_line(
-            "loaded",
+            "up lat",
             format!("{:>6.1} ms", latency.latency_ms),
-            Some(&format!("up jitter {:>4.1} ms", latency.jitter_ms)),
+            Some(&format!("jitter {:>4.1} ms", latency.jitter_ms)),
             Some(&braille_sparkline(&latency.samples, sparkline_width)),
         ));
     }
@@ -367,14 +367,15 @@ mod tests {
         let lines = compact_summary_lines(&result, 3);
 
         assert_eq!(lines.len(), 2);
-        assert!(lines[0].starts_with("loaded"));
+        assert!(lines[0].starts_with("down lat"));
         assert!(lines[0].contains("96.2 ms"));
-        assert!(lines[0].contains("down jitter 11.5 ms"));
+        assert!(lines[0].contains("jitter 11.5 ms"));
         assert!(lines[1].starts_with("server   unknown  targets 1"));
 
         result.loaded_upload_latency = result.loaded_download_latency.take();
         let lines = compact_summary_lines(&result, 3);
 
-        assert!(lines[0].contains("up jitter 11.5 ms"));
+        assert!(lines[0].starts_with("up lat"));
+        assert!(lines[0].contains("jitter 11.5 ms"));
     }
 }

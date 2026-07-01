@@ -146,7 +146,9 @@ mod tests {
         assert!(output.contains("up         42.1 Mbps\n"));
         assert!(output.contains("96.2 ms"));
         assert!(output.contains("84.7 ms"));
-        assert!(output.contains("up jitter  9.9 ms"));
+        assert!(output.contains("down lat"));
+        assert!(output.contains("up lat"));
+        assert!(output.contains("jitter  9.9 ms"));
     }
 
     #[test]

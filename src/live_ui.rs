@@ -29,7 +29,70 @@ impl TransferDirection {
 }
 
 pub fn should_use_live_progress(json: bool, simple: bool, quiet: bool, no_progress: bool) -> bool {
-    !json && !simple && !quiet && !no_progress && io::stdout().is_terminal()
+    should_use_live_progress_for_streams(
+        json,
+        simple,
+        quiet,
+        no_progress,
+        io::stdout().is_terminal(),
+        io::stderr().is_terminal(),
+    )
+}
+
+fn should_use_live_progress_for_streams(
+    json: bool,
+    simple: bool,
+    quiet: bool,
+    no_progress: bool,
+    stdout_is_terminal: bool,
+    stderr_is_terminal: bool,
+) -> bool {
+    !json && !simple && !quiet && !no_progress && stdout_is_terminal && stderr_is_terminal
+}
+
+#[derive(Debug)]
+pub struct StatusLine {
+    enabled: bool,
+    needs_clear: bool,
+}
+
+impl StatusLine {
+    pub fn new(enabled: bool) -> Self {
+        Self {
+            enabled,
+            needs_clear: false,
+        }
+    }
+
+    pub fn write(&mut self, label: &str) -> Result<()> {
+        if !self.enabled {
+            return Ok(());
+        }
+
+        let mut stderr = io::stderr().lock();
+        write!(stderr, "{CLEAR_LINE}  {}", muted(label))?;
+        stderr.flush().context("failed to flush terminal status")?;
+        self.needs_clear = true;
+        Ok(())
+    }
+
+    pub fn clear(&mut self) -> Result<()> {
+        if !self.enabled || !self.needs_clear {
+            return Ok(());
+        }
+
+        clear_terminal_line()?;
+        self.needs_clear = false;
+        Ok(())
+    }
+}
+
+impl Drop for StatusLine {
+    fn drop(&mut self) {
+        if self.enabled && self.needs_clear {
+            let _ = clear_terminal_line();
+        }
+    }
 }
 
 pub async fn watch_transfer<F, T>(
@@ -47,7 +110,7 @@ where
     }
 
     let mut renderer = TransferRenderer::new(direction, progress, duration);
-    let mut interval = tokio::time::interval(TICK_INTERVAL);
+    let mut interval = tokio::time::interval_at(Instant::now() + TICK_INTERVAL, TICK_INTERVAL);
     interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
     tokio::pin!(future);
 
@@ -62,22 +125,7 @@ where
     }
 }
 
-pub fn write_status(enabled: bool, label: &str) -> Result<()> {
-    if !enabled {
-        return Ok(());
-    }
-
-    let mut stderr = io::stderr().lock();
-    write!(stderr, "{CLEAR_LINE}  {}", muted(label))?;
-    stderr.flush().context("failed to flush terminal status")?;
-    Ok(())
-}
-
-pub fn clear_status(enabled: bool) -> Result<()> {
-    if !enabled {
-        return Ok(());
-    }
-
+fn clear_terminal_line() -> Result<()> {
     let mut stderr = io::stderr().lock();
     write!(stderr, "{CLEAR_LINE}")?;
     stderr.flush().context("failed to clear terminal status")?;
@@ -157,10 +205,31 @@ mod tests {
 
     #[test]
     fn live_progress_mode_respects_script_safe_flags() {
-        assert!(!should_use_live_progress(true, false, false, false));
-        assert!(!should_use_live_progress(false, true, false, false));
-        assert!(!should_use_live_progress(false, false, true, false));
-        assert!(!should_use_live_progress(false, false, false, true));
+        assert!(!should_use_live_progress_for_streams(
+            true, false, false, false, true, true
+        ));
+        assert!(!should_use_live_progress_for_streams(
+            false, true, false, false, true, true
+        ));
+        assert!(!should_use_live_progress_for_streams(
+            false, false, true, false, true, true
+        ));
+        assert!(!should_use_live_progress_for_streams(
+            false, false, false, true, true, true
+        ));
+    }
+
+    #[test]
+    fn live_progress_requires_both_output_streams_to_be_terminals() {
+        assert!(should_use_live_progress_for_streams(
+            false, false, false, false, true, true
+        ));
+        assert!(!should_use_live_progress_for_streams(
+            false, false, false, false, false, true
+        ));
+        assert!(!should_use_live_progress_for_streams(
+            false, false, false, false, true, false
+        ));
     }
 
     #[test]

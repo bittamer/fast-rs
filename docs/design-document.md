@@ -1,5 +1,7 @@
 # fast-rs Design Document
 
+Status: this is the original MVP design document. The current CLI has since added upload, loaded latency, history, live terminal progress, and compact final text output; see `README.md` for current user-facing behavior.
+
 ## Overview
 
 `fast-rs` is a personal-use Rust CLI for measuring internet connection quality using Fast.com/Netflix-style test infrastructure. The MVP reports three metrics:

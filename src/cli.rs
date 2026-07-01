@@ -18,11 +18,11 @@ pub struct Args {
     #[command(subcommand)]
     pub command: Option<Command>,
 
-    /// Download test duration in seconds
+    /// Transfer test duration in seconds
     #[arg(long, default_value_t = DEFAULT_DURATION_SECONDS, value_name = "SECONDS")]
     pub duration: u64,
 
-    /// Number of concurrent download streams
+    /// Number of concurrent transfer streams
     #[arg(long, default_value_t = DEFAULT_CONNECTIONS, value_name = "N")]
     pub connections: usize,
 

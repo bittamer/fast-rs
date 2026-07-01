@@ -2,7 +2,7 @@
 
 `fast-rs` is a Rust CLI for measuring internet connection quality using Fast.com/Netflix-style speed test infrastructure.
 
-It reports download throughput, optional upload throughput, unloaded latency, optional loaded latency, jitter, server details, and can save successful runs to persistent local history. Output is available as human-readable text, JSON, or a simple numeric value for scripts.
+It reports download throughput, optional upload throughput, unloaded latency, optional loaded latency, jitter, server details, and can save successful runs to persistent local history. Interactive terminal runs show live transfer progress by default, then print a compact final summary. Output is also available as JSON or as a simple numeric value for scripts.
 
 ## Quick Start
 
@@ -23,6 +23,12 @@ Run a shorter smoke test:
 
 ```bash
 fast-rs --duration 1 --connections 2 --latency-samples 3
+```
+
+Run the default download-only test:
+
+```bash
+fast-rs
 ```
 
 Run download and upload:
@@ -65,7 +71,8 @@ fast-rs --simple
 - Loaded latency during download and/or upload load
 - Optional download-only, upload-only, and combined test modes
 - Persistent JSONL history with list, latest, clear, and path commands
-- Text, JSON, and simple output modes
+- Live terminal transfer progress for default text runs
+- Compact text, JSON, and simple output modes
 - Configurable duration, connection count, latency sampling, timeouts, API URL, and User-Agent
 
 ## Usage
@@ -78,8 +85,8 @@ Commands:
   help     Print this message or the help of the given subcommand(s)
 
 Options:
-      --duration <SECONDS>            Download test duration in seconds [default: 10]
-      --connections <N>               Number of concurrent download streams [default: 8]
+      --duration <SECONDS>            Transfer test duration in seconds [default: 10]
+      --connections <N>               Number of concurrent transfer streams [default: 8]
       --latency-samples <N>           Number of latency samples to collect [default: 10]
       --timeout <SECONDS>             HTTP request timeout in seconds [default: 10]
       --json                          Emit machine-readable JSON
@@ -129,7 +136,9 @@ For a test run, `fast-rs`:
 7. Samples loaded latency during download and/or upload when `--loaded-latency` is set.
 8. Aggregates metrics into a v2 result record.
 9. Saves the result when `--history` is set.
-10. Prints text, JSON, or simple output.
+10. Prints compact text, JSON, or simple output.
+
+During interactive text runs, transfer phases also render a single live progress line with current speed, a small sparkline, and peak speed. Live progress is written to stderr and is disabled automatically for JSON, simple, quiet, no-progress, and redirected or non-TTY output streams.
 
 History subcommands read or mutate the history file directly and do not perform network tests.
 
@@ -161,22 +170,39 @@ Failed latency samples are ignored when at least one sample succeeds. If all req
 
 ## Output Modes
 
-Default text output:
+Default interactive terminal output shows live progress during transfer phases:
+
+```text
+  down  418.7 Mbps  ⣀⣄⣤⣦⣶⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿  peak 472.2
+```
+
+The live line is cleared before the final compact summary is printed.
+
+Download-only final output:
+
+```bash
+fast-rs
+```
+
+```text
+down      418.7 Mbps
+latency    23.4 ms  ⣀⣀⣀⣄⣄⣄⣿⣿⣿⣄⣄⣄⣄⣄⡀⡀⡀⡀⡀  jitter  3.8 ms
+server   nrt20s12.netflix.com  targets 3  2026-05-05T10:15:30+00:00
+```
+
+Upload plus loaded latency final output:
 
 ```bash
 fast-rs --upload --loaded-latency
 ```
 
 ```text
-Download: 418.7 Mbps
-Upload:   42.1 Mbps
-Latency:  23.4 ms
-Jitter:   3.8 ms
-Loaded Download Latency: 96.2 ms
-Loaded Download Jitter:  11.5 ms
-Loaded Upload Latency: 84.7 ms
-Loaded Upload Jitter:  9.9 ms
-Server:   nrt20s12.netflix.com
+down      418.7 Mbps
+up         42.1 Mbps
+latency    23.4 ms  ⣀⣀⣀⣄⣄⣄⣿⣿⣿⣄⣄⣄⣄⣄⡀⡀⡀⡀⡀  jitter  3.8 ms
+down lat   96.2 ms  ⠀⠀⠀⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣶⣶⣶  jitter 11.5 ms
+up lat     84.7 ms  ⠀⠀⠀⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣶⣶⣶  jitter  9.9 ms
+server   nrt20s12.netflix.com  targets 3  2026-05-05T10:15:30+00:00
 ```
 
 JSON output:
@@ -237,7 +263,17 @@ fast-rs --simple
 418.7
 ```
 
-`--json` and `--simple` cannot be used together. `--simple` is currently download-only and cannot be combined with `--upload`, because simple mode does not yet have a field selector. Verbose diagnostics are written to stderr, so JSON and simple stdout remain parseable.
+`--json` and `--simple` cannot be used together. `--simple` is currently download-only and cannot be combined with `--upload`, because simple mode does not yet have a field selector. Live progress is disabled in both modes. Verbose diagnostics are written to stderr, so JSON and simple stdout remain parseable.
+
+No-progress and non-TTY behavior:
+
+```bash
+fast-rs --no-progress
+fast-rs > result.txt
+fast-rs --quiet
+```
+
+`--no-progress` keeps the compact final text output but disables the live line. When stdout is not a TTY, such as with `> result.txt`, live progress is disabled automatically and the redirected file contains only the final summary. `--quiet` also disables live progress and suppresses nonessential text.
 
 ## Result Schema
 
@@ -298,7 +334,7 @@ The value must be greater than zero and no more than `120`.
 
 ### `--json`
 
-Prints only the test result as pretty JSON.
+Prints only the test result as pretty JSON. Live progress is disabled so stdout remains valid JSON.
 
 ### `--simple`
 
@@ -306,9 +342,11 @@ Prints only the download Mbps value and a trailing newline. This is intended for
 
 This cannot currently be combined with `--upload`, because simple mode does not yet have a field selector.
 
+Live progress is disabled so stdout remains one numeric value.
+
 ### `--quiet`
 
-Suppresses progress and nonessential text. The current CLI does not render live progress yet, so this mainly reserves the behavior for later progress output.
+Suppresses live progress and nonessential text.
 
 ### `--verbose`
 
@@ -316,7 +354,7 @@ Prints diagnostic information to stderr, including configuration, discovery, and
 
 ### `--no-progress`
 
-Disables live TTY progress updates. The current CLI does not render live progress yet, so this is currently a forward-compatible flag.
+Disables live terminal progress updates while keeping the final compact text summary.
 
 ### `--upload`
 
@@ -389,7 +427,8 @@ fast-rs history list
 Example list output:
 
 ```text
-2026-05-05T10:15:30+00:00  down=418.7 Mbps  up=42.1 Mbps  latency=23.4 ms  server=nrt20s12.netflix.com
+time                    down          up      lat  server
+2026-05-05 10:15  418.7 mbps   42.1 mbps  23.4 ms  nrt20s12.netflix.com
 ```
 
 List saved results as JSON:
@@ -431,6 +470,18 @@ Run the default 10-second download test:
 
 ```bash
 fast-rs
+```
+
+Run the default test without the live progress line:
+
+```bash
+fast-rs --no-progress
+```
+
+Redirect output without live progress:
+
+```bash
+fast-rs > result.txt
 ```
 
 Run a 30-second test with 16 connections:
@@ -481,6 +532,8 @@ Use JSON in a script:
 fast-rs --json | jq '.download.mbps'
 ```
 
+JSON output is script-safe: live progress is disabled and diagnostics from `--verbose` go to stderr.
+
 Read upload speed from JSON:
 
 ```bash
@@ -498,6 +551,8 @@ Use simple mode in a shell variable:
 ```bash
 download_mbps="$(fast-rs --simple)"
 ```
+
+Simple output is script-safe: stdout contains one numeric download Mbps value and a newline.
 
 Show diagnostics without corrupting JSON output:
 
@@ -582,4 +637,4 @@ cargo run -- history clear --yes --history-path "$tmp/history.jsonl"
 
 Fast.com uses private endpoints, not a stable public API. If that endpoint changes, target discovery, upload behavior, or latency probing may fail until the Fast.com-specific modules are updated.
 
-The current app does not implement ICMP ping, adaptive stopping, progress rendering, field-selectable simple output, or a separate bufferbloat score beyond loaded latency reporting.
+The current app does not implement ICMP ping, adaptive stopping, field-selectable simple output, or a separate bufferbloat score beyond loaded latency reporting.
