@@ -1,6 +1,6 @@
 use anyhow::{Result, bail};
 
-use crate::result::{LatencySummary, TestResult};
+use crate::result::TestResult;
 
 #[path = "ui.rs"]
 pub mod ui;
@@ -21,43 +21,7 @@ pub fn render(result: &TestResult, format: OutputFormat) -> Result<String> {
 }
 
 pub fn render_text(result: &TestResult) -> String {
-    let mut output = String::new();
-
-    if let Some(download) = &result.download {
-        output.push_str(&format!("Download: {:.1} Mbps\n", download.mbps));
-    }
-
-    if let Some(upload) = &result.upload {
-        output.push_str(&format!("Upload:   {:.1} Mbps\n", upload.mbps));
-    }
-
-    if let Some(latency) = &result.unloaded_latency {
-        output.push_str(&format!(
-            "Latency:  {:.1} ms\nJitter:   {:.1} ms\n",
-            latency.latency_ms, latency.jitter_ms
-        ));
-    }
-
-    append_loaded_latency(
-        &mut output,
-        "Loaded Download",
-        &result.loaded_download_latency,
-    );
-    append_loaded_latency(&mut output, "Loaded Upload", &result.loaded_upload_latency);
-
-    let server = result.server_host.as_deref().unwrap_or("unknown");
-    output.push_str(&format!("Server:   {server}\n"));
-
-    output
-}
-
-fn append_loaded_latency(output: &mut String, label: &str, latency: &Option<LatencySummary>) {
-    if let Some(latency) = latency {
-        output.push_str(&format!(
-            "{label} Latency: {:.1} ms\n{label} Jitter:  {:.1} ms\n",
-            latency.latency_ms, latency.jitter_ms
-        ));
-    }
+    ui::compact_summary(result, 20)
 }
 
 pub fn render_json(result: &TestResult) -> Result<String> {
@@ -110,10 +74,12 @@ mod tests {
 
     #[test]
     fn renders_human_readable_text() {
-        assert_eq!(
-            render_text(&sample_result()),
-            "Download: 418.7 Mbps\nLatency:  23.4 ms\nJitter:   3.8 ms\nServer:   nrt20s12.netflix.com\n"
-        );
+        let output = render_text(&sample_result());
+
+        assert!(output.starts_with("down      418.7 Mbps\n"));
+        assert!(output.contains("latency    23.4 ms"));
+        assert!(output.contains("jitter  3.8 ms"));
+        assert!(output.contains("server   nrt20s12.netflix.com"));
     }
 
     #[test]
@@ -121,7 +87,7 @@ mod tests {
         let mut result = sample_result();
         result.server_host = None;
 
-        assert!(render_text(&result).contains("Server:   unknown\n"));
+        assert!(render_text(&result).contains("server   unknown"));
     }
 
     #[test]
@@ -176,10 +142,11 @@ mod tests {
 
         let output = render_text(&result);
 
-        assert!(output.contains("Download: 418.7 Mbps\n"));
-        assert!(output.contains("Upload:   42.1 Mbps\n"));
-        assert!(output.contains("Loaded Download Latency: 96.2 ms\n"));
-        assert!(output.contains("Loaded Upload Jitter:  9.9 ms\n"));
+        assert!(output.contains("down      418.7 Mbps\n"));
+        assert!(output.contains("up         42.1 Mbps\n"));
+        assert!(output.contains("96.2 ms"));
+        assert!(output.contains("84.7 ms"));
+        assert!(output.contains("up jitter  9.9 ms"));
     }
 
     #[test]
@@ -195,8 +162,8 @@ mod tests {
 
         let output = render_text(&result);
 
-        assert!(!output.contains("Download:"));
-        assert!(output.contains("Upload:   42.1 Mbps\n"));
+        assert!(!output.contains("down"));
+        assert!(output.contains("up         42.1 Mbps\n"));
     }
 
     #[test]
@@ -207,7 +174,7 @@ mod tests {
         assert!(
             render(&result, OutputFormat::Text)
                 .unwrap()
-                .starts_with("Download: 418.7 Mbps\n")
+                .starts_with("down      418.7 Mbps\n")
         );
         assert!(
             render(&result, OutputFormat::Json)

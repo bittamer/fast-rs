@@ -5,6 +5,7 @@ pub mod fast_api;
 pub mod history;
 mod history_output;
 pub mod latency;
+mod live_ui;
 pub mod output;
 pub mod result;
 pub mod upload;
@@ -17,6 +18,8 @@ use clap::Parser;
 
 use crate::cli::{Args, Command, HistoryCommand};
 use crate::config::Config;
+use crate::download::TransferProgress;
+use crate::live_ui::TransferDirection;
 use crate::output::OutputFormat;
 use crate::result::{LatencySummary, RESULT_SCHEMA_VERSION, TestResult, ThroughputResult};
 
@@ -29,6 +32,13 @@ async fn main() -> anyhow::Result<()> {
     if let Some(command) = config.command.clone() {
         return run_command(&config, command);
     }
+
+    let use_live_progress = live_ui::should_use_live_progress(
+        config.json,
+        config.simple,
+        config.quiet,
+        config.no_progress,
+    );
 
     if config.verbose {
         eprintln!(
@@ -62,6 +72,7 @@ async fn main() -> anyhow::Result<()> {
         .build()
         .context("failed to build HTTP client")?;
 
+    live_ui::write_status(use_live_progress, "finding server")?;
     if config.verbose {
         eprintln!("Discovering Fast.com speedtest targets");
     }
@@ -85,6 +96,7 @@ async fn main() -> anyhow::Result<()> {
         );
         eprintln!("Measuring unloaded latency");
     }
+    live_ui::write_status(use_live_progress, "measuring latency")?;
     let latency_result = latency::measure_latency(
         &client,
         primary_target,
@@ -118,8 +130,21 @@ async fn main() -> anyhow::Result<()> {
         if config.verbose {
             eprintln!("Measuring loaded latency during download");
         }
+        let download_progress = TransferProgress::new();
         let (download_result, loaded_latency_result) = tokio::join!(
-            download::measure_download(&client, &targets, config.connections, transfer_duration),
+            live_ui::watch_transfer(
+                use_live_progress,
+                TransferDirection::Download,
+                download_progress.clone(),
+                transfer_duration,
+                download::measure_download_with_progress(
+                    &client,
+                    &targets,
+                    config.connections,
+                    transfer_duration,
+                    download_progress,
+                ),
+            ),
             latency::measure_latency_for_duration(
                 &client,
                 primary_target,
@@ -135,13 +160,21 @@ async fn main() -> anyhow::Result<()> {
             Some(loaded_latency_result.context("loaded download latency test failed")?),
         )
     } else {
+        let download_progress = TransferProgress::new();
         (
             Some(
-                download::measure_download(
-                    &client,
-                    &targets,
-                    config.connections,
+                live_ui::watch_transfer(
+                    use_live_progress,
+                    TransferDirection::Download,
+                    download_progress.clone(),
                     transfer_duration,
+                    download::measure_download_with_progress(
+                        &client,
+                        &targets,
+                        config.connections,
+                        transfer_duration,
+                        download_progress,
+                    ),
                 )
                 .await
                 .context("download test failed")?,
@@ -160,8 +193,21 @@ async fn main() -> anyhow::Result<()> {
         if config.verbose {
             eprintln!("Measuring loaded latency during upload");
         }
+        let upload_progress = TransferProgress::new();
         let (upload_result, loaded_latency_result) = tokio::join!(
-            upload::measure_upload(&client, &targets, config.connections, transfer_duration),
+            live_ui::watch_transfer(
+                use_live_progress,
+                TransferDirection::Upload,
+                upload_progress.clone(),
+                transfer_duration,
+                upload::measure_upload_with_progress(
+                    &client,
+                    &targets,
+                    config.connections,
+                    transfer_duration,
+                    upload_progress,
+                ),
+            ),
             latency::measure_latency_for_duration(
                 &client,
                 primary_target,
@@ -177,11 +223,24 @@ async fn main() -> anyhow::Result<()> {
             Some(loaded_latency_result.context("loaded upload latency test failed")?),
         )
     } else if config.upload {
+        let upload_progress = TransferProgress::new();
         (
             Some(
-                upload::measure_upload(&client, &targets, config.connections, transfer_duration)
-                    .await
-                    .context("upload test failed")?,
+                live_ui::watch_transfer(
+                    use_live_progress,
+                    TransferDirection::Upload,
+                    upload_progress.clone(),
+                    transfer_duration,
+                    upload::measure_upload_with_progress(
+                        &client,
+                        &targets,
+                        config.connections,
+                        transfer_duration,
+                        upload_progress,
+                    ),
+                )
+                .await
+                .context("upload test failed")?,
             ),
             None,
         )
@@ -211,6 +270,7 @@ async fn main() -> anyhow::Result<()> {
         server_host: primary_target.host.clone(),
     };
 
+    live_ui::clear_status(use_live_progress)?;
     let rendered = output::render(&result, output_format(&config))?;
 
     if config.history {

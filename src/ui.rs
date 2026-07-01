@@ -153,6 +153,26 @@ pub fn compact_summary_lines(result: &TestResult, sparkline_width: usize) -> Vec
         ));
     }
 
+    if let Some(latency) = &result.loaded_download_latency {
+        lines.push(compact_metric_line(
+            "loaded",
+            format!("{:>6.1} ms", latency.latency_ms),
+            Some(&format!("down jitter {:>4.1} ms", latency.jitter_ms)),
+            Some(&braille_sparkline(&latency.samples, sparkline_width)),
+        ));
+    }
+
+    if let Some(latency) = &result.loaded_upload_latency {
+        lines.push(compact_metric_line(
+            "loaded",
+            format!("{:>6.1} ms", latency.latency_ms),
+            Some(&format!("up jitter {:>4.1} ms", latency.jitter_ms)),
+            Some(&braille_sparkline(&latency.samples, sparkline_width)),
+        ));
+    }
+
+    lines.push(metadata_line(result));
+
     lines
 }
 
@@ -203,11 +223,7 @@ fn nearest_source_index(index: usize, width: usize, len: usize) -> usize {
 }
 
 fn finite_or_zero(value: f64) -> f64 {
-    if value.is_finite() {
-        value
-    } else {
-        0.0
-    }
+    if value.is_finite() { value } else { 0.0 }
 }
 
 fn braille_for_value(value: f64, min: f64, max: f64) -> char {
@@ -225,12 +241,23 @@ fn braille_for_value(value: f64, min: f64, max: f64) -> char {
     BRAILLE_RAMP[level]
 }
 
+fn metadata_line(result: &TestResult) -> String {
+    let server = result.server_host.as_deref().unwrap_or("unknown");
+
+    format!(
+        "server   {}  targets {}  {}",
+        server,
+        result.server_count,
+        result.timestamp.to_rfc3339()
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::TimeZone;
 
     use super::*;
-    use crate::result::{LatencySummary, ThroughputResult, RESULT_SCHEMA_VERSION};
+    use crate::result::{LatencySummary, RESULT_SCHEMA_VERSION, ThroughputResult};
 
     #[test]
     fn scales_speed_to_gbps_at_one_thousand_mbps() {
@@ -304,10 +331,50 @@ mod tests {
 
         let lines = compact_summary_lines(&result, 4);
 
-        assert_eq!(lines.len(), 3);
+        assert_eq!(lines.len(), 4);
         assert_eq!(lines[0], "down      418.7 Mbps");
         assert_eq!(lines[1], "up          1.2 Gbps");
         assert!(lines[2].starts_with("latency    23.4 ms  "));
         assert!(lines[2].contains("jitter  3.8 ms"));
+        assert_eq!(
+            lines[3],
+            "server   nrt20s12.netflix.com  targets 3  2026-05-05T10:15:30+00:00"
+        );
+    }
+
+    #[test]
+    fn builds_compact_summary_with_loaded_latency() {
+        let mut result = TestResult {
+            schema_version: RESULT_SCHEMA_VERSION,
+            timestamp: chrono::Utc
+                .with_ymd_and_hms(2026, 5, 5, 10, 15, 30)
+                .unwrap(),
+            download: None,
+            upload: None,
+            unloaded_latency: None,
+            loaded_download_latency: Some(LatencySummary {
+                latency_ms: 96.2,
+                jitter_ms: 11.5,
+                samples: vec![90.0, 100.0, 98.6],
+                attempted_samples: 3,
+                failed_samples: 0,
+            }),
+            loaded_upload_latency: None,
+            server_count: 1,
+            server_host: None,
+        };
+
+        let lines = compact_summary_lines(&result, 3);
+
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].starts_with("loaded"));
+        assert!(lines[0].contains("96.2 ms"));
+        assert!(lines[0].contains("down jitter 11.5 ms"));
+        assert!(lines[1].starts_with("server   unknown  targets 1"));
+
+        result.loaded_upload_latency = result.loaded_download_latency.take();
+        let lines = compact_summary_lines(&result, 3);
+
+        assert!(lines[0].contains("up jitter 11.5 ms"));
     }
 }
